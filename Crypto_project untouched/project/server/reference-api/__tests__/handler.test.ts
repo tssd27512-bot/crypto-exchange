@@ -22,6 +22,7 @@ import type { Asset } from '../../market-data/types';
 const KEY = 'secret-test-key-do-not-log-9876';
 const URL_BASE = 'https://project-ref.supabase.co/functions/v1/market-data-reference';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = Record<string, any>;
 
 function configuredEnv(extra: Record<string, string> = {}): Record<string, string> {
@@ -296,7 +297,7 @@ describe('overview route', () => {
 
   it('returns the mapped failure status when every asset fails', async () => {
     const { get, transport } = harness(configuredEnv());
-    for (const _asset of SUPPORTED_ASSETS) transport.enqueue(jsonResponse({}, 500));
+    for (let i = 0; i < SUPPORTED_ASSETS.length; i += 1) transport.enqueue(jsonResponse({}, 500));
 
     const response = await get('');
     const payload = await body(response);
