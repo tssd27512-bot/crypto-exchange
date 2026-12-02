@@ -159,3 +159,46 @@ attribution parity, and the static import-direction check.
 No purchase, no signup, no credentials created, no live API call made from any code path or test, no
 deployment, no frontend price rendering, no WebSocket stream claimed. KYC/AML vendor and custody
 work remain separate owner decisions.
+
+## Runtime verification (stage 8c)
+
+The function now runs under the Deno runtime with no bundler: every relative specifier in the
+function's module graph (the entry point, `server/reference-api/handler.ts` and all of
+`server/market-data/**`) carries an explicit `.ts` extension, and `tsconfig.server.json` sets
+`allowImportingTsExtensions` (with `noEmit`), so `tsc`, vitest and Deno all read the same files.
+
+    deno check supabase/functions/market-data-reference/index.ts       # OK
+    deno run --allow-net --allow-env supabase/functions/market-data-reference/index.ts
+    supabase functions deploy market-data-reference                     # bundles the same graph as-is
+
+Secrets it needs (function secrets only): `MARKET_DATA_PROVIDER=coingecko` and
+`COINGECKO_API_KEY`; optional `COINGECKO_API_PLAN`, `COINGECKO_API_BASE` and the `COINGECKO_*`
+tuning variables. With none set it answers 503 `not_configured` and makes zero outbound calls.
+
+Re-run the whole runtime check (starts its own stub upstream, never calls CoinGecko, uses an
+obviously fake key, deploys nothing):
+
+    bash scripts/verify-market-data-reference.sh
+
+Observed against the real entry point over HTTP (evidence: `/tmp/stage8c-evidence/report.txt`):
+
+| request | result |
+| --- | --- |
+| provider unset, `?action=overview` | 503 `not_configured`, stub upstream hits = 0 |
+| `MARKET_DATA_PROVIDER=coingecko`, no key | 503 `not_configured`, stub upstream hits = 0 |
+| `?action=overview` (fake key, stub upstream) | 200, `kind:"reference"`, `ageMs`, `stale`, attribution |
+| `?action=price&asset=BTC` | 200, `kind:"reference"`, `ageMs`, `stale`, attribution |
+| `?action=historical&asset=ETH&range=1d` | 200, points + attribution |
+| POST / PUT / DELETE | 405 + `Allow: GET, OPTIONS` |
+| OPTIONS (preflight) | 204 + CORS headers |
+| `?action=orders` | 400 `unsupported_action` |
+| `?action=live` | 501 `unsupported_live` |
+| `?action=price` (no asset), `asset=DOGE`, `range=all` | 400 `unsupported_asset` / `unsupported_range` |
+| upstream 500 | 502 `unavailable` |
+| upstream hang past `COINGECKO_TIMEOUT_MS` | 504 `timeout` |
+| key in any response body or header | none (grep over every captured response) |
+
+`verify_jwt = true` is enforced by the Supabase gateway, which exists only at deploy time.
+`scripts/reference-gateway-emulation.ts` emulates just that split locally — no token or a bad token
+-> 401, a validly signed HS256 token -> forwarded to the function -> 200 — and is labelled in code
+as emulation, not the gateway. Real gateway enforcement activates only on deploy.

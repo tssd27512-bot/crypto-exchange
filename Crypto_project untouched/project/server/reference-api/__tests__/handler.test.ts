@@ -10,14 +10,14 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { STATUS_FOR_ERROR_CODE, handleReferenceRequest } from '../handler';
-import type { ReferenceHandlerDeps } from '../handler';
-import { COINGECKO_ASSET_IDS } from '../../market-data/assets';
-import { createMarketDataProvider } from '../../market-data/index';
-import { HttpTimeoutError } from '../../market-data/transport';
-import { RecordingSleeper, StubClock, StubTransport, jsonResponse } from '../../market-data/testing/stubs';
-import { SUPPORTED_ASSETS } from '../../market-data/types';
-import type { Asset } from '../../market-data/types';
+import { STATUS_FOR_ERROR_CODE, handleReferenceRequest } from '../handler.ts';
+import type { ReferenceHandlerDeps } from '../handler.ts';
+import { COINGECKO_ASSET_IDS } from '../../market-data/assets.ts';
+import { createMarketDataProvider } from '../../market-data/index.ts';
+import { HttpTimeoutError } from '../../market-data/transport.ts';
+import { RecordingSleeper, StubClock, StubTransport, jsonResponse } from '../../market-data/testing/stubs.ts';
+import { SUPPORTED_ASSETS } from '../../market-data/types.ts';
+import type { Asset } from '../../market-data/types.ts';
 
 const KEY = 'secret-test-key-do-not-log-9876';
 const URL_BASE = 'https://project-ref.supabase.co/functions/v1/market-data-reference';
@@ -345,6 +345,7 @@ describe('boundary behaviour', () => {
 
     expect(response.status).toBe(405);
     expect((await body(response)).error.code).toBe('method_not_allowed');
+    expect(response.headers.get('allow')).toBe('GET, OPTIONS');
     expect(transport.callCount).toBe(0);
   });
 
@@ -361,10 +362,19 @@ describe('boundary behaviour', () => {
 
   it('rejects an unknown action', async () => {
     const { transport, get } = harness(configuredEnv());
-    const response = await get('?action=live');
+    const response = await get('?action=orders');
 
     expect(response.status).toBe(400);
     expect((await body(response)).error.code).toBe('unsupported_action');
+    expect(transport.callCount).toBe(0);
+  });
+
+  it('answers 501 for the known-but-unimplemented live action', async () => {
+    const { transport, get } = harness(configuredEnv());
+    const response = await get('?action=live');
+
+    expect(response.status).toBe(501);
+    expect((await body(response)).error.code).toBe('unsupported_live');
     expect(transport.callCount).toBe(0);
   });
 });

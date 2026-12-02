@@ -7,8 +7,8 @@
  * `rate_limited` with the number of milliseconds until a token is available, so
  * the UI can say something true instead of hanging.
  */
-import type { Clock } from './clock';
-import { systemClock } from './clock';
+import type { Clock } from './clock.ts';
+import { systemClock } from './clock.ts';
 
 export interface TokenBucketOptions {
   /** Tokens available at once. */

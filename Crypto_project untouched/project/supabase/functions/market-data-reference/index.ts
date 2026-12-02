@@ -16,13 +16,27 @@
  * and the provider attribution, so nothing here can be mistaken for an exchange
  * price.
  *
- * PACKAGING CAVEAT (flagged in PR/report, not hidden): the handler lives in the
- * app tree (server/reference-api/handler.ts) so it can be tested by the repo's
- * vitest suite with a stub transport. The adapter modules it imports use
- * extensionless relative specifiers ("../market-data/index"), which Deno's
- * module resolver rejects, so deploying this function needs a bundling step (or
- * an extension rewrite of the adapter) that is NOT part of this stage. Nothing
- * deploys in this stage; see docs/market-data/README.md.
+ * Deployment story (tested under Deno, stage 8c): the handler lives in the app
+ * tree (server/reference-api/handler.ts) so the repo's vitest suite covers it,
+ * and every relative specifier in that graph — the function entry, the handler
+ * and all of server/market-data/** — carries an explicit `.ts` extension. Deno's
+ * module resolver therefore loads this entry point directly:
+ *
+ *   deno run --allow-net --allow-env supabase/functions/market-data-reference/index.ts
+ *   supabase functions deploy market-data-reference     # bundles the same graph as-is
+ *
+ * No bundler, no build step before deploy, no new dependency.
+ *
+ * Secrets it reads (function secrets only — never source, never the client):
+ *   MARKET_DATA_PROVIDER=coingecko   (unset or "none" -> 503 not_configured)
+ *   COINGECKO_API_KEY                (missing -> 503 not_configured)
+ *   COINGECKO_API_PLAN, COINGECKO_API_BASE, COINGECKO_* tuning (all optional)
+ * With none of them set the function answers 503 and makes zero outbound calls.
+ *
+ * `verify_jwt = true` in supabase/config.toml is enforced by the Supabase
+ * gateway at request time, not by this file; it only takes effect once the
+ * function is deployed. Nothing in this stage is deployed, and no key or
+ * subscription is enabled.
  */
 import { handleReferenceRequest } from "../../../server/reference-api/handler.ts";
 import { createMarketDataProvider } from "../../../server/market-data/index.ts";

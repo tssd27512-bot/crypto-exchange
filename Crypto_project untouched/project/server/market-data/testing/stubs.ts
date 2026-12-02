@@ -2,8 +2,8 @@
  * Test doubles. Nothing here is used in production code paths: the adapter tests
  * inject these so no test ever reaches the network or waits on a real timer.
  */
-import type { Clock, Scheduler, Sleeper } from '../clock';
-import type { HttpResponse, Transport, HttpRequest } from '../transport';
+import type { Clock, Scheduler, Sleeper } from '../clock.ts';
+import type { HttpResponse, Transport, HttpRequest } from '../transport.ts';
 import type {
   Asset,
   Attribution,
@@ -14,8 +14,8 @@ import type {
   MarketDataProvider,
   ReferencePrice,
   Result,
-} from '../types';
-import { err, isHistoricalRange, isSupportedAsset, ok } from '../types';
+} from '../types.ts';
+import { err, isHistoricalRange, isSupportedAsset, ok } from '../types.ts';
 
 /** A clock the test moves by hand. */
 export class StubClock implements Clock {

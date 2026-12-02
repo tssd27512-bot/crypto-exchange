@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { COINGECKO_ATTRIBUTION, COINGECKO_ATTRIBUTION_NOTE } from '../attribution';
+import { COINGECKO_ATTRIBUTION, COINGECKO_ATTRIBUTION_NOTE } from '../attribution.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const COMPONENT = resolve(HERE, '../../../src/components/marketData/CoinGeckoAttribution.tsx');

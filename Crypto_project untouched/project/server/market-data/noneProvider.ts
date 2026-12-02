@@ -14,8 +14,8 @@ import type {
   MarketDataProvider,
   ReferencePrice,
   Result,
-} from './types';
-import { err } from './types';
+} from './types.ts';
+import { err } from './types.ts';
 
 export class NoneProvider implements MarketDataProvider {
   readonly name = 'none' as const;

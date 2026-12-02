@@ -17,18 +17,18 @@
  * the matching engine, the ledger or balances; those remain the sole source of
  * execution prices, customer trades and liquidity.
  */
-import type { Clock, Sleeper } from '../market-data/clock';
-import type { EnvLike } from '../market-data/config';
-import { createMarketDataProvider } from '../market-data/index';
-import type { ProviderBundle } from '../market-data/index';
-import type { RateLimiter } from '../market-data/rateLimit';
-import type { Transport } from '../market-data/transport';
+import type { Clock, Sleeper } from '../market-data/clock.ts';
+import type { EnvLike } from '../market-data/config.ts';
+import { createMarketDataProvider } from '../market-data/index.ts';
+import type { ProviderBundle } from '../market-data/index.ts';
+import type { RateLimiter } from '../market-data/rateLimit.ts';
+import type { Transport } from '../market-data/transport.ts';
 import {
   HISTORICAL_RANGES,
   SUPPORTED_ASSETS,
   isHistoricalRange,
   isSupportedAsset,
-} from '../market-data/types';
+} from '../market-data/types.ts';
 import type {
   Asset,
   Attribution,
@@ -38,7 +38,7 @@ import type {
   MarketDataErrorCode,
   ReferencePrice,
   Result,
-} from '../market-data/types';
+} from '../market-data/types.ts';
 
 /**
  * Honest status per adapter error code. Distinct on purpose: a caller (and a
@@ -126,9 +126,17 @@ function errorResponse(error: MarketDataError, configured: boolean): Response {
   );
 }
 
-function boundaryError(status: number, code: BoundaryErrorCode, message: string): Response {
-  return json(status, { error: { code, message } });
+function boundaryError(
+  status: number,
+  code: BoundaryErrorCode,
+  message: string,
+  headers: Record<string, string> = {},
+): Response {
+  return json(status, { error: { code, message } }, headers);
 }
+
+/** What this boundary actually answers, advertised on a 405 (RFC 9110 §15.5.6). */
+export const ALLOWED_METHODS = 'GET, OPTIONS';
 
 /**
  * 24h reference change, computed from the adapter's 1d series.
@@ -169,12 +177,18 @@ export async function handleReferenceRequest(
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
   if (method !== 'GET') {
-    return boundaryError(405, 'method_not_allowed', 'This endpoint is read-only: use GET.');
+    return boundaryError(405, 'method_not_allowed', 'This endpoint is read-only: use GET.', {
+      Allow: ALLOWED_METHODS,
+    });
   }
 
   const url = parseUrl(request.url);
   const action = (url.searchParams.get('action') ?? 'overview').trim().toLowerCase();
-  if (action !== 'overview' && action !== 'price' && action !== 'historical') {
+  // Known actions this boundary implements, plus the one it knowingly does not
+  // (live), so an unknown action and an unimplemented one stay distinguishable.
+  const implementedActions: readonly string[] = ['overview', 'price', 'historical'];
+  const knownActions: readonly string[] = [...implementedActions, 'live'];
+  if (!knownActions.includes(action)) {
     return boundaryError(
       400,
       'unsupported_action',
@@ -190,6 +204,20 @@ export async function handleReferenceRequest(
       limiter: deps.limiter,
     });
   const attribution: PayloadAttribution = provider.attribution;
+
+  // A known action this boundary genuinely does not implement: no live stream is
+  // contracted with the provider, so answer 501 Not Implemented rather than
+  // inventing a stream or hiding behind "not configured".
+  if (action === 'live') {
+    return errorResponse(
+      {
+        code: 'unsupported_live',
+        message:
+          'Live streaming is not implemented. This endpoint serves snapshot reference data only (overview, price, historical).',
+      },
+      config.enabled,
+    );
+  }
 
   // Unconfigured: report it before any call is attempted. Zero network calls.
   if (!config.enabled) {

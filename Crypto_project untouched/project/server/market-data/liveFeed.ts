@@ -14,9 +14,9 @@
  * LIVE_CAPABILITIES for the covered assets, pass a SocketFactory, and map the
  * incoming frames to LiveTick. The reconnection logic already exists.
  */
-import type { Clock, Scheduler } from './clock';
-import { systemClock, systemScheduler } from './clock';
-import type { Asset, LiveSubscription, LiveTick } from './types';
+import type { Clock, Scheduler } from './clock.ts';
+import { systemClock, systemScheduler } from './clock.ts';
+import type { Asset, LiveSubscription, LiveTick } from './types.ts';
 
 /** The subset of a WebSocket this adapter needs, so tests can stub it. */
 export interface SocketLike {
