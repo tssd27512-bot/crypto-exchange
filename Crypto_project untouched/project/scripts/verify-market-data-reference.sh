@@ -37,6 +37,22 @@ REPORT="$OUT/report.txt"
 say() { printf '%s\n' "$*" | tee -a "$REPORT"; }
 note() { printf '%s\n' "$*" >> "$REPORT"; }
 
+# Assertions: the run is a gate, so a wrong status fails it (exit 1) instead of
+# being printed and forgotten. A scenario that never reached the upstream, or
+# that was answered by a cache, therefore cannot pass silently.
+FAILED=0
+fail() { say "ASSERT FAILED: $*"; FAILED=1; }
+assert_eq() { # label expected actual
+  if [ "$2" = "$3" ]; then say "assert $1: $3 (expected $2) OK"; else fail "$1: expected $2, got $3"; fi
+}
+header_value() { # file name -> first value of that response header
+  grep -i "^$2:" "$1" 2>/dev/null | head -1 | tr -d '\r' | sed 's/^[^:]*:[[:space:]]*//'
+}
+stub_hits() { stub_stats | sed -n 's/.*"hits":\([0-9]*\).*/\1/p'; }
+assert_body_has() { # label file needle
+  if grep -qF -- "$3" "$2"; then say "assert $1: body contains \"$3\" OK"; else fail "$1: body lacks \"$3\""; fi
+}
+
 PIDS=()
 cleanup() {
   for pid in "${PIDS[@]:-}"; do kill "$pid" 2>/dev/null; done
@@ -88,16 +104,34 @@ stop_fn() {
 start_fn() { # extra env assignments as "K=V" args
   # Generous local budget so the adapter's own token bucket never masks the
   # upstream behaviours under test; explicit args below can override any of it.
+  local log="$LOGDIR/function-$(date +%s%N).log"
   env "COINGECKO_API_BASE=$STUB/api/v3" \
     COINGECKO_MAX_CALLS_PER_MINUTE=600 \
     COINGECKO_MAX_BURST=60 \
     COINGECKO_MAX_CONCURRENT=4 \
     "$@" deno run --allow-net --allow-env \
     supabase/functions/market-data-reference/index.ts \
-    > "$LOGDIR/function-$(date +%s%N).log" 2>&1 &
+    > "$log" 2>&1 &
   FN_PID=$!
   PIDS+=("$FN_PID")
-  wait_http "$BASE/?action=live"
+  # wait_http alone is not enough: if a previous instance is still bound to
+  # :$FN_PORT it answers this probe, the new process dies of AddrInUse, and the
+  # scenario would silently be answered by the OLD instance and its warm cache.
+  # So require the process we just started to be the one that bound the port.
+  wait_http "$BASE/?action=live" || { echo "FAILED to start: $BASE" >&2; exit 1; }
+  local tries=0
+  while [ "$tries" -lt 50 ]; do
+    if ! kill -0 "$FN_PID" 2>/dev/null; then
+      say "FATAL: instance $FN_PID exited instead of serving :$FN_PORT — another instance was still bound. Its log:"
+      sed 's/^/    /' "$log" >> "$REPORT"
+      exit 1
+    fi
+    if grep -q 'Listening on' "$log"; then return 0; fi
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+  say "FATAL: instance $FN_PID never bound :$FN_PORT (log: $log)"
+  exit 1
 }
 
 req() { # name method url [curl args...]
@@ -175,18 +209,56 @@ req missing_asset GET "$BASE/?action=price"
 req bad_asset GET "$BASE/?action=price&asset=DOGE"
 req bad_range GET "$BASE/?action=historical&asset=BTC&range=all"
 say "stub stats (upstream reached; key header seen, value never stored): $(stub_stats)"
+# Scenario 3 warmed the price cache for every asset. It MUST be stopped here:
+# otherwise scenario 4's instance cannot bind :$FN_PORT, and the 429 request
+# would be answered by this warm instance from its TTL cache (that masking is
+# demonstrated deliberately in 4b, never relied on by accident).
+stop_fn
 
-# ---------------------------------------------------------------- 4. upstream 429
+# ---------------------------------------------------------------- 4. upstream 429, cold cache
 say ""
-say "== 4. upstream 429 -> 429 rate_limited with Retry-After =="
+say "== 4. upstream 429 -> 429 rate_limited with Retry-After (cold cache: fresh isolate) =="
 start_fn \
   MARKET_DATA_PROVIDER=coingecko \
   "COINGECKO_API_KEY=$FAKE_KEY" \
   COINGECKO_API_PLAN=demo \
   COINGECKO_MAX_RETRIES=0
 stub_mode rate_limited
+stub_reset
 req upstream_429 GET "$BASE/?action=price&asset=ETH"
+assert_eq upstream_429_status 429 "$(cat "$OUT/upstream_429.code")"
+assert_eq upstream_429_retry_after 30 "$(header_value "$OUT/upstream_429.headers" retry-after)"
+assert_eq upstream_429_upstream_calls 1 "$(stub_hits)"
+assert_body_has upstream_429_code "$OUT/upstream_429.body" '"code":"rate_limited"'
 stop_fn
+
+# ---------------------------------------------------------------- 4b. cache masks a 429
+say ""
+say "== 4b. a warm TTL entry masks an upstream 429 — shown, not assumed =="
+say "   Same instance: price ETH while upstream is ok (1 upstream call, cached),"
+say "   then flip upstream to rate_limited. ETH is served from cache with no"
+say "   upstream call; BTC (no entry) goes out and gets the 429."
+start_fn \
+  MARKET_DATA_PROVIDER=coingecko \
+  "COINGECKO_API_KEY=$FAKE_KEY" \
+  COINGECKO_API_PLAN=demo \
+  COINGECKO_MAX_RETRIES=0
+stub_mode ok
+stub_reset
+req warm_eth GET "$BASE/?action=price&asset=ETH"
+assert_eq warm_eth_status 200 "$(cat "$OUT/warm_eth.code")"
+assert_eq warm_eth_upstream_calls 1 "$(stub_hits)"
+stub_mode rate_limited
+req masked_eth GET "$BASE/?action=price&asset=ETH"
+assert_eq masked_eth_status 200 "$(cat "$OUT/masked_eth.code")"
+assert_eq masked_eth_upstream_calls 1 "$(stub_hits)"
+assert_body_has masked_eth_price "$OUT/masked_eth.body" '"priceUsd"'
+req cold_btc GET "$BASE/?action=price&asset=BTC"
+assert_eq cold_btc_status 429 "$(cat "$OUT/cold_btc.code")"
+assert_eq cold_btc_retry_after 30 "$(header_value "$OUT/cold_btc.headers" retry-after)"
+assert_eq cold_btc_upstream_calls 2 "$(stub_hits)"
+stop_fn
+stub_mode ok
 
 # ---------------------------------------------------------------- 5. upstream 500 -> 502
 say ""
@@ -264,3 +336,10 @@ say "== evidence =="
 say "request/response lines: $REPORT"
 say "raw headers/bodies:    $OUT/*.headers, $OUT/*.body"
 say "function logs:         $LOGDIR/function-*.log"
+say ""
+if [ "$FAILED" -eq 0 ]; then
+  say "RESULT: ALL ASSERTIONS PASSED"
+else
+  say "RESULT: FAILURES PRESENT (see 'ASSERT FAILED' above)"
+fi
+exit "$FAILED"

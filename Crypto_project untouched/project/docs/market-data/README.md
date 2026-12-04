@@ -195,8 +195,33 @@ Observed against the real entry point over HTTP (evidence: `/tmp/stage8c-evidenc
 | `?action=live` | 501 `unsupported_live` |
 | `?action=price` (no asset), `asset=DOGE`, `range=all` | 400 `unsupported_asset` / `unsupported_range` |
 | upstream 500 | 502 `unavailable` |
+| upstream 429, **cold cache** (fresh isolate, no entry for the asset) | 429 `rate_limited` + `Retry-After: 30` (taken from upstream), 1 upstream call |
 | upstream hang past `COINGECKO_TIMEOUT_MS` | 504 `timeout` |
 | key in any response body or header | none (grep over every captured response) |
+
+### A warm cache masks an upstream 429 — demonstrated, not assumed
+
+The adapter's TTL cache answers before the REST client is consulted, so a cached price is served
+normally while CoinGecko is rate-limiting. That is correct behaviour (the entry is inside its TTL and
+is labelled with its `ageMs`), but it means **a 429 test is only valid on a cold cache**: if a
+previous request warmed the entry, the 429 never reaches the wire and the test proves nothing.
+
+`verify-market-data-reference.sh` shows both sides over HTTP:
+
+- **4** — fresh isolate, nothing cached: `?action=price&asset=ETH` against a rate-limited upstream
+  -> `429` with `Retry-After: 30` and exactly one upstream call (so the request really went out).
+- **4b** — one instance: price ETH while upstream is `ok` (200, one upstream call, now cached), flip
+  the stub upstream to `rate_limited`, price ETH again -> **200 from the cache, still one upstream
+  call, `ageMs` > 0**, then price BTC (no entry) -> **429 + `Retry-After: 30`** on the second call.
+
+Operationally: a client that sees 200 during a CoinGecko rate-limit window is being served from
+cache within `COINGECKO_PRICE_TTL_MS` (+ `COINGECKO_STALE_GRACE_MS`, labelled `stale: true`); once
+the entry expires, the same request surfaces the 429.
+
+The script is a gate, not a transcript: every scenario's status, `Retry-After` and upstream-call
+count is asserted, a scenario whose instance failed to bind the port is fatal (an earlier instance
+answering for it would otherwise mask the behaviour under test), and the script exits non-zero if any
+assertion fails. It also stops each instance before the next scenario for the same reason.
 
 `verify_jwt = true` is enforced by the Supabase gateway, which exists only at deploy time.
 `scripts/reference-gateway-emulation.ts` emulates just that split locally — no token or a bad token
