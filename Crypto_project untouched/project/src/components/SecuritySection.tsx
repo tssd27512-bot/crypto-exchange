@@ -47,7 +47,7 @@ export default function SecuritySection() {
 
           {/* Right: Feature cards */}
           <div className="grid sm:grid-cols-2 gap-4">
-            {securityFeatures.map((feature, i) => {
+            {securityFeatures.map((feature) => {
               const Icon = iconMap[feature.icon];
               return (
                 <div

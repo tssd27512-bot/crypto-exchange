@@ -13,21 +13,21 @@
  * are passed through as decimal strings. Execution prices come only from the
  * exchange's own order book.
  */
-import { COINGECKO_ASSET_IDS, RANGE_DAYS } from './assets';
-import type { Clock, Sleeper } from './clock';
-import { systemClock, systemSleeper } from './clock';
-import type { MarketDataConfig } from './config';
-import { RateLimiter } from './rateLimit';
-import type { Transport } from './transport';
-import { HttpTimeoutError } from './transport';
+import { COINGECKO_ASSET_IDS, RANGE_DAYS } from './assets.ts';
+import type { Clock, Sleeper } from './clock.ts';
+import { systemClock, systemSleeper } from './clock.ts';
+import type { MarketDataConfig } from './config.ts';
+import { RateLimiter } from './rateLimit.ts';
+import type { Transport } from './transport.ts';
+import { HttpTimeoutError } from './transport.ts';
 import type {
   Asset,
   HistoricalPoint,
   HistoricalRange,
   MarketDataError,
   Result,
-} from './types';
-import { err, ok } from './types';
+} from './types.ts';
+import { err, ok } from './types.ts';
 
 export interface RawReferencePrice {
   asset: Asset;

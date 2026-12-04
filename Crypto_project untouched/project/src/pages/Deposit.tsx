@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Building2, CreditCard, Bitcoin, Copy, Check,
-  ChevronDown, ArrowRight, Info, Clock, DollarSign, ShieldCheck,
+  ChevronDown, ArrowRight, Clock, DollarSign, ShieldCheck,
 } from 'lucide-react';
 import DashboardLayout, { PageHeader } from '@/components/dashboard/DashboardLayout';
 import {

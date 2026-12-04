@@ -28,7 +28,7 @@ export default function FeaturesGrid() {
         </div>
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {features.map((feature, i) => {
+          {features.map((feature) => {
             const Icon = iconMap[feature.icon];
             return (
               <div

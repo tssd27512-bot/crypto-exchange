@@ -7,7 +7,7 @@
  * (src/components/marketData/CoinGeckoAttribution.tsx) renders, and
  * __tests__/attribution.test.ts asserts the two stay identical.
  */
-import type { Attribution } from './types';
+import type { Attribution } from './types.ts';
 
 export const COINGECKO_ATTRIBUTION: Attribution = {
   text: 'Powered by CoinGecko',

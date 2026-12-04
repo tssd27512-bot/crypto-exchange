@@ -1,0 +1,16 @@
+# Netlify build configuration for the GlobalTradeVX frontend.
+#
+# The application lives in a subdirectory and the repository root has no
+# package.json, so a build started from the root fails within a few seconds
+# with no artifacts (that is what every Deploy Preview did before this file).
+# `base` moves the build into the app directory; `dist` is the Vite output that
+# the repo already tracks, and the SPA fallback comes from the committed
+# dist/_redirects, so it is not duplicated here.
+
+[build]
+  base = "Crypto_project untouched/project"
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "20"
