@@ -28,14 +28,19 @@ export class NoneProvider implements MarketDataProvider {
   }
 
   async getReferencePrice(asset: Asset): Promise<Result<ReferencePrice>> {
+    void asset; // nothing is fetched: the provider is disabled
     return err<ReferencePrice>('not_configured', this.reason);
   }
 
   async getHistorical(asset: Asset, range: HistoricalRange): Promise<Result<HistoricalSeries>> {
+    void asset;
+    void range; // nothing is fetched: the provider is disabled
     return err<HistoricalSeries>('not_configured', this.reason);
   }
 
   subscribeLive(asset: Asset, _onTick: (tick: LiveTick) => void): Result<LiveSubscription> {
+    void asset;
+    void _onTick; // no live stream is offered
     return err<LiveSubscription>('not_configured', this.reason);
   }
 }

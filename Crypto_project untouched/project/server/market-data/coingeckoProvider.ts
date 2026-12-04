@@ -175,6 +175,7 @@ export class CoinGeckoProvider implements MarketDataProvider {
    * fabricating a stream. The skeleton in ./liveFeed.ts is ready for a real one.
    */
   subscribeLive(asset: Asset, _onTick: (tick: LiveTick) => void): Result<LiveSubscription> {
+    void _onTick; // the live sink is unused: no stream is offered
     if (!isSupportedAsset(asset)) {
       return err<LiveSubscription>('unsupported_asset', `${String(asset)} is not a supported asset.`);
     }

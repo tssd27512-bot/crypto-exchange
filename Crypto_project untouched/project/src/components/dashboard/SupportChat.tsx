@@ -37,7 +37,7 @@ export default function SupportChat() {
   const [input, setInput] = useState('');
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [agentOnline, setAgentOnline] = useState(true);
+  const [agentOnline] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const visitorId = useRef(getOrCreateVisitorId());
   const visitorName = useRef(getOrCreateVisitorName());
