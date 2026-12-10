@@ -159,3 +159,71 @@ attribution parity, and the static import-direction check.
 No purchase, no signup, no credentials created, no live API call made from any code path or test, no
 deployment, no frontend price rendering, no WebSocket stream claimed. KYC/AML vendor and custody
 work remain separate owner decisions.
+
+## Runtime verification (stage 8c)
+
+The function now runs under the Deno runtime with no bundler: every relative specifier in the
+function's module graph (the entry point, `server/reference-api/handler.ts` and all of
+`server/market-data/**`) carries an explicit `.ts` extension, and `tsconfig.server.json` sets
+`allowImportingTsExtensions` (with `noEmit`), so `tsc`, vitest and Deno all read the same files.
+
+    deno check supabase/functions/market-data-reference/index.ts       # OK
+    deno run --allow-net --allow-env supabase/functions/market-data-reference/index.ts
+    supabase functions deploy market-data-reference                     # bundles the same graph as-is
+
+Secrets it needs (function secrets only): `MARKET_DATA_PROVIDER=coingecko` and
+`COINGECKO_API_KEY`; optional `COINGECKO_API_PLAN`, `COINGECKO_API_BASE` and the `COINGECKO_*`
+tuning variables. With none set it answers 503 `not_configured` and makes zero outbound calls.
+
+Re-run the whole runtime check (starts its own stub upstream, never calls CoinGecko, uses an
+obviously fake key, deploys nothing):
+
+    bash scripts/verify-market-data-reference.sh
+
+Observed against the real entry point over HTTP (evidence: `/tmp/stage8c-evidence/report.txt`):
+
+| request | result |
+| --- | --- |
+| provider unset, `?action=overview` | 503 `not_configured`, stub upstream hits = 0 |
+| `MARKET_DATA_PROVIDER=coingecko`, no key | 503 `not_configured`, stub upstream hits = 0 |
+| `?action=overview` (fake key, stub upstream) | 200, `kind:"reference"`, `ageMs`, `stale`, attribution |
+| `?action=price&asset=BTC` | 200, `kind:"reference"`, `ageMs`, `stale`, attribution |
+| `?action=historical&asset=ETH&range=1d` | 200, points + attribution |
+| POST / PUT / DELETE | 405 + `Allow: GET, OPTIONS` |
+| OPTIONS (preflight) | 204 + CORS headers |
+| `?action=orders` | 400 `unsupported_action` |
+| `?action=live` | 501 `unsupported_live` |
+| `?action=price` (no asset), `asset=DOGE`, `range=all` | 400 `unsupported_asset` / `unsupported_range` |
+| upstream 500 | 502 `unavailable` |
+| upstream 429, **cold cache** (fresh isolate, no entry for the asset) | 429 `rate_limited` + `Retry-After: 30` (taken from upstream), 1 upstream call |
+| upstream hang past `COINGECKO_TIMEOUT_MS` | 504 `timeout` |
+| key in any response body or header | none (grep over every captured response) |
+
+### A warm cache masks an upstream 429 — demonstrated, not assumed
+
+The adapter's TTL cache answers before the REST client is consulted, so a cached price is served
+normally while CoinGecko is rate-limiting. That is correct behaviour (the entry is inside its TTL and
+is labelled with its `ageMs`), but it means **a 429 test is only valid on a cold cache**: if a
+previous request warmed the entry, the 429 never reaches the wire and the test proves nothing.
+
+`verify-market-data-reference.sh` shows both sides over HTTP:
+
+- **4** — fresh isolate, nothing cached: `?action=price&asset=ETH` against a rate-limited upstream
+  -> `429` with `Retry-After: 30` and exactly one upstream call (so the request really went out).
+- **4b** — one instance: price ETH while upstream is `ok` (200, one upstream call, now cached), flip
+  the stub upstream to `rate_limited`, price ETH again -> **200 from the cache, still one upstream
+  call, `ageMs` > 0**, then price BTC (no entry) -> **429 + `Retry-After: 30`** on the second call.
+
+Operationally: a client that sees 200 during a CoinGecko rate-limit window is being served from
+cache within `COINGECKO_PRICE_TTL_MS` (+ `COINGECKO_STALE_GRACE_MS`, labelled `stale: true`); once
+the entry expires, the same request surfaces the 429.
+
+The script is a gate, not a transcript: every scenario's status, `Retry-After` and upstream-call
+count is asserted, a scenario whose instance failed to bind the port is fatal (an earlier instance
+answering for it would otherwise mask the behaviour under test), and the script exits non-zero if any
+assertion fails. It also stops each instance before the next scenario for the same reason.
+
+`verify_jwt = true` is enforced by the Supabase gateway, which exists only at deploy time.
+`scripts/reference-gateway-emulation.ts` emulates just that split locally — no token or a bad token
+-> 401, a validly signed HS256 token -> forwarded to the function -> 200 — and is labelled in code
+as emulation, not the gateway. Real gateway enforcement activates only on deploy.

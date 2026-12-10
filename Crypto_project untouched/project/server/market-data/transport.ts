@@ -5,7 +5,7 @@
  * `HttpTransport` is the only implementation that uses `fetch`. A timeout is
  * enforced with AbortController so a hanging provider cannot hang a caller.
  */
-import type { Clock } from './clock';
+import type { Clock } from './clock.ts';
 
 export interface HttpRequest {
   url: string;

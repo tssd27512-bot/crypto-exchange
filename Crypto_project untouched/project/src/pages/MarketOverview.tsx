@@ -13,6 +13,7 @@ import {
   type MarketStatsRow,
 } from '@/lib/api';
 import { EmptyState, ErrorBlock, LoadingBlock, UnavailableBlock } from '@/components/DataState';
+import ReferencePanel from '@/components/marketData/ReferencePanel';
 
 export default function MarketOverview() {
   const markets = useQuery<MarketRow[]>('mo-markets', fetchMarkets);
@@ -86,6 +87,11 @@ export default function MarketOverview() {
           </div>
         ))}
       </div>
+
+      <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
+        Exchange order-book prices below — from GlobalTradeVX&rsquo;s own order book and executed
+        trades. Not CoinGecko reference prices.
+      </p>
 
       <div className="rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 card-glow overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-6 pb-4">
@@ -189,6 +195,8 @@ export default function MarketOverview() {
           </div>
         )}
       </div>
+
+      <ReferencePanel />
     </DashboardLayout>
   );
 }

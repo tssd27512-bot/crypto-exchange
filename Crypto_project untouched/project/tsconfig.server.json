@@ -4,6 +4,8 @@
     "lib": ["ES2022", "DOM"],
     "module": "ESNext",
     "moduleResolution": "bundler",
+    /* Server modules use explicit .ts specifiers so Deno can resolve them directly. */
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "noEmit": true,
     "strict": true,

@@ -52,7 +52,10 @@ export default function SignUp() {
   };
 
   return (
-    <AuthLayout title="Create Account" subtitle="Join 5M+ traders. Sign up in minutes.">
+    <AuthLayout
+      title="Create Account"
+      subtitle="Create an account for the GlobalTradeVX prototype. Live trading, deposits and withdrawals are disabled."
+    >
       {confirmationSent ? (
         <div className="space-y-4">
           <div className="flex items-start gap-2 rounded-xl bg-green-50 dark:bg-green-500/10 border border-green-200/40 dark:border-green-500/20 px-4 py-3">

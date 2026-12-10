@@ -183,7 +183,7 @@ function LoginScreen({ onLogin }: { onLogin: (token: string, username: string) =
 
 // ============ ADMIN DASHBOARD ============
 
-function AdminDashboard({ token, username, onLogout }: { token: string; username: string; onLogout: () => void }) {
+function AdminDashboard({ token, onLogout }: { token: string; username: string; onLogout: () => void }) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);

@@ -1,2 +1,10 @@
 [functions.admin-chat]
 verify_jwt = false
+
+# Read-only reference market data (stage 8 follow-up).
+# Public data, but the gateway still requires a valid JWT: the browser sends the
+# project's anon key, the only credential this function ever sees. The CoinGecko
+# key stays in the function secrets (COINGECKO_API_KEY) and never leaves the
+# server. No service-role key and no database access are used by this function.
+[functions.market-data-reference]
+verify_jwt = true

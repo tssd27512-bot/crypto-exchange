@@ -4,10 +4,10 @@
  * stale data as fresh, and it must drop entries once the grace window is over.
  */
 import { describe, expect, it } from 'vitest';
-import { TtlCache } from '../cache';
-import { createMarketDataProvider } from '../index';
-import { COINGECKO_ASSET_IDS } from '../assets';
-import { RecordingSleeper, StubClock, StubTransport, jsonResponse } from '../testing/stubs';
+import { TtlCache } from '../cache.ts';
+import { createMarketDataProvider } from '../index.ts';
+import { COINGECKO_ASSET_IDS } from '../assets.ts';
+import { RecordingSleeper, StubClock, StubTransport, jsonResponse } from '../testing/stubs.ts';
 
 const TTL = 30_000;
 const GRACE = 60_000;

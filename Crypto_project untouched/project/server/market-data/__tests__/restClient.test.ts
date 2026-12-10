@@ -3,10 +3,10 @@
  * backoff, timeouts and malformed bodies. No network is touched.
  */
 import { describe, expect, it } from 'vitest';
-import { readMarketDataConfig } from '../config';
-import { CoinGeckoRestClient } from '../restClient';
-import { HttpTimeoutError } from '../transport';
-import { RecordingSleeper, StubClock, StubTransport, jsonResponse } from '../testing/stubs';
+import { readMarketDataConfig } from '../config.ts';
+import { CoinGeckoRestClient } from '../restClient.ts';
+import { HttpTimeoutError } from '../transport.ts';
+import { RecordingSleeper, StubClock, StubTransport, jsonResponse } from '../testing/stubs.ts';
 
 function build(env: Record<string, string | undefined> = {}) {
   const clock = new StubClock();
