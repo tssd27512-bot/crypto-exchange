@@ -20,7 +20,7 @@ export default function Hero() {
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-brand-50 dark:bg-brand-950/50 border border-brand-200/50 dark:border-brand-700/30 mb-6">
               <ShieldCheck className="w-4 h-4 text-brand-600 dark:text-brand-400" />
               <span className="text-xs font-medium text-brand-700 dark:text-brand-300">
-                Trusted by 5M+ users worldwide
+                Development preview — live trading disabled
               </span>
             </div>
 
@@ -33,9 +33,9 @@ export default function Hero() {
 
             {/* Subheadline */}
             <p className="text-base sm:text-lg text-gray-600 dark:text-gray-400 mb-8 max-w-xl mx-auto lg:mx-0 leading-relaxed">
-              Access 200+ digital assets with industry-leading low fees and deep
-              liquidity. Experience a professional-grade trading platform built for
-              traders of every level.
+              GlobalTradeVX is a prototype crypto spot exchange, built in the open and
+              not yet a live venue. Live trading, deposits and withdrawals are disabled.
+              Nothing on this page is a real market price or a real trading statistic.
             </p>
 
             {/* CTAs */}
@@ -56,15 +56,15 @@ export default function Hero() {
               </a>
             </div>
 
-            {/* Mini stats row */}
+            {/* Development status row — no user, volume or fee figures exist yet */}
             <div className="flex flex-wrap gap-6 justify-center lg:justify-start">
               {[
-                { label: 'Assets', value: '200+' },
-                { label: 'Low Fees', value: '0.05%' },
-                { label: 'Daily Volume', value: '$8.4B' },
+                { label: 'Live trading', value: 'Disabled' },
+                { label: 'Deposits', value: 'Disabled' },
+                { label: 'Withdrawals', value: 'Disabled' },
               ].map((s) => (
                 <div key={s.label} className="text-center lg:text-left">
-                  <div className="text-2xl font-bold text-gray-900 dark:text-white">{s.value}</div>
+                  <div className="text-sm font-semibold text-gray-900 dark:text-white">{s.value}</div>
                   <div className="text-xs text-gray-500 dark:text-gray-500">{s.label}</div>
                 </div>
               ))}
@@ -111,7 +111,7 @@ function HeroChart() {
           <div className="w-6 h-6 rounded-full bg-[#f7931a] flex items-center justify-center text-[10px] font-bold text-white">B</div>
           <div>
             <div className="text-xs font-semibold text-gray-900 dark:text-white">BTC</div>
-            <div className="text-xs text-green-500">+2.34%</div>
+            <div className="text-xs text-gray-500 dark:text-gray-400">Illustrative</div>
           </div>
         </div>
       </div>
@@ -121,7 +121,7 @@ function HeroChart() {
           <div className="w-6 h-6 rounded-full bg-[#627eea] flex items-center justify-center text-[10px] font-bold text-white">E</div>
           <div>
             <div className="text-xs font-semibold text-gray-900 dark:text-white">ETH</div>
-            <div className="text-xs text-green-500">+3.12%</div>
+            <div className="text-xs text-gray-500 dark:text-gray-400">Illustrative</div>
           </div>
         </div>
       </div>
@@ -131,7 +131,7 @@ function HeroChart() {
           <div className="w-6 h-6 rounded-full bg-[#9945ff] flex items-center justify-center text-[10px] font-bold text-white">S</div>
           <div>
             <div className="text-xs font-semibold text-gray-900 dark:text-white">SOL</div>
-            <div className="text-xs text-green-500">+5.67%</div>
+            <div className="text-xs text-gray-500 dark:text-gray-400">Illustrative</div>
           </div>
         </div>
       </div>
@@ -145,15 +145,16 @@ function HeroChart() {
             <span className="text-sm font-semibold text-gray-900 dark:text-white">BTC/USDT</span>
           </div>
           <div className="flex items-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-            <span className="text-xs text-gray-500 dark:text-gray-400">Live</span>
+            <div className="w-2 h-2 rounded-full bg-gray-400 dark:bg-gray-500" />
+            <span className="text-xs text-gray-500 dark:text-gray-400">Illustrative</span>
           </div>
         </div>
 
         {/* Price */}
         <div className="mb-4">
-          <div className="text-3xl font-bold text-gray-900 dark:text-white">$67,234.50</div>
-          <div className="text-sm text-green-500 font-medium">+$1,542.20 (+2.34%)</div>
+          <div className="text-sm text-gray-500 dark:text-gray-400">
+            Sample chart. Not a live market price.
+          </div>
         </div>
 
         {/* SVG Chart */}
