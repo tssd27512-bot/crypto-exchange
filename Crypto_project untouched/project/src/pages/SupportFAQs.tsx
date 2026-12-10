@@ -5,19 +5,19 @@ import DashboardLayout, { PageHeader } from '@/components/dashboard/DashboardLay
 const faqs = [
   {
     q: 'How do I deposit funds into my account?',
-    a: 'Navigate to the Deposit page, choose your preferred method (Bank Transfer, Debit/Credit Card, or Crypto), and follow the instructions. Bank transfers are typically instant, while crypto deposits may take up to 30 minutes depending on network confirmations.',
+    a: 'Deposits are disabled while the platform is in development, so no deposit method is live and no deposit times are quoted. The Deposit page explains the current state.',
   },
   {
     q: 'What are the trading fees?',
-    a: 'We charge a 0.05% taker fee and 0.02% maker fee for spot trading. Futures trading fees may vary. There are no fees for deposits, and withdrawals have minimal network fees.',
+    a: 'Trading fees have not been set yet. No fee schedule is published or advertised at this stage, and nothing is charged because live trading is disabled.',
   },
   {
     q: 'How long do withdrawals take?',
-    a: 'Bank transfer withdrawals are processed within 1-3 business days. Crypto withdrawals are typically processed within 30 minutes, depending on network congestion.',
+    a: 'Withdrawals are disabled while the platform is in development, so no withdrawal is processed and no processing times are quoted.',
   },
   {
     q: 'Is my account secure?',
-    a: 'Yes. We employ a multi-layered security framework including encrypted cold storage for the majority of user funds, multi-factor authentication, and regular independent security reviews by third-party auditors.',
+    a: 'The platform is still in development. Multi-factor authentication is implemented, but no independent security audit has been completed and no customer funds are held. Nothing here is a guarantee until it is finished and verified.',
   },
   {
     q: 'What is KYC and why is it required?',
@@ -25,7 +25,7 @@ const faqs = [
   },
   {
     q: 'How do I contact support?',
-    a: 'You can reach our support team via the floating chat button in the bottom-right corner of any page, or email us at support@globaltradevx.com. Our team is available 24/7.',
+    a: 'You can reach us via the floating chat button in the bottom-right corner of any page, or by email at support@globaltradevx.com. Support runs during development and has no published response-time commitment yet.',
   },
 ];
 
@@ -44,7 +44,7 @@ export default function SupportFAQs() {
               <MessageCircle className="w-5 h-5" />
             </div>
             <h3 className="text-base font-semibold mb-1">Live Chat</h3>
-            <p className="text-sm text-brand-100 mb-4">Chat with our support team 24/7</p>
+            <p className="text-sm text-brand-100 mb-4">Chat with the team during development</p>
             <p className="text-xs text-brand-200">Click the chat button in the bottom-right corner to start.</p>
           </div>
 

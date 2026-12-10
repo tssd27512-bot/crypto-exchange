@@ -26,84 +26,77 @@ export const dashboardMarketData: MarketAsset[] = [
 export const trustCards = [
   {
     icon: 'shield-check',
-    title: 'Security Reviewed',
-    value: 'SecureChain Labs',
-    sub: '98% Security Score',
-    description: 'Independently audited with a near-perfect security rating across all systems.',
+    title: 'Security Review',
+    value: 'Not Completed',
+    sub: 'No Audit Yet',
+    description: 'No independent security audit has been completed, so no score or rating is claimed.',
   },
   {
     icon: 'users',
-    title: 'Global Community',
-    value: '5M+ Users',
-    sub: 'Active Traders',
-    description: 'A growing worldwide community of traders trust our platform every day.',
+    title: 'Community',
+    value: 'No Users Yet',
+    sub: 'Pre-Launch',
+    description: 'The exchange is still in development and is not open to the public, so there are no user or trading figures to report.',
   },
   {
     icon: 'lock',
     title: 'Funds Protection',
-    value: 'GuardianTrust',
-    sub: 'Insurance Partner',
-    description: 'User funds are backed by industry-leading insurance coverage for peace of mind.',
+    value: 'Not Live',
+    sub: 'No Funds Held',
+    description: 'Deposits are disabled and the custody model is still being decided, so no insurance or fund protection is claimed.',
   },
   {
     icon: 'zap',
-    title: 'Best Execution',
-    value: '0.05%',
-    sub: 'Taker Fee',
-    description: 'Among the most competitive fee structures in the digital asset industry.',
+    title: 'Trading Fees',
+    value: 'Not Set',
+    sub: 'No Fee Schedule',
+    description: 'Fees have not been set yet. No fee schedule is published or advertised at this stage.',
   },
 ];
 
 export const features = [
   {
     icon: 'zap',
-    title: 'Lightning Execution',
-    description: 'Orders matched in under 10 milliseconds with our high-performance matching engine.',
+    title: 'Own Matching Engine',
+    description: 'Orders are matched on our own order book, not routed through another exchange. No speed or throughput figures are published before launch.',
   },
   {
     icon: 'bar-chart',
-    title: 'Advanced Charting',
-    description: 'Professional-grade charts with 100+ indicators and real-time market data visualization.',
+    title: 'Charting',
+    description: 'Charting and technical indicators are planned. Live market data appears only once a market-data provider is configured.',
   },
   {
     icon: 'globe',
-    title: '800+ Markets',
-    description: 'Trade hundreds of spot and futures pairs across all major digital assets.',
+    title: 'Spot Markets',
+    description: 'Spot trading is planned for a small set of pairs. The tradable list is not finalised or published yet.',
   },
   {
     icon: 'earth',
-    title: 'Global Availability',
-    description: 'Accessible in 190+ countries with localized support and multi-language interfaces.',
+    title: 'International Access',
+    description: 'The platform is being built for international use. No country availability list is published yet.',
   },
-];
-
-export const verifiedBy = [
-  'SecureChain Labs',
-  'GuardianTrust',
-  'AuditForge',
-  'CryptoShield',
 ];
 
 export const howItWorks = [
   {
     icon: 'user-plus',
     title: 'Create Account',
-    description: 'Sign up in minutes with a secure, streamlined verification process.',
+    description: 'Create an account and complete the verification steps in the dashboard.',
   },
   {
     icon: 'credit-card',
     title: 'Deposit Funds',
-    description: 'Add funds via bank transfer, card, or crypto deposit with zero hassle.',
+    description: 'Deposits are disabled in this prototype. Funding options will be published only if and when they open.',
   },
   {
     icon: 'trending-up',
     title: 'Start Trading',
-    description: 'Access 800+ markets with professional tools and real-time data.',
+    description: 'Trading is not live yet. The matching engine exists, but no real-money orders can be placed.',
   },
   {
     icon: 'arrow-down-to-line',
     title: 'Withdraw Anytime',
-    description: 'Cash out your earnings quickly with flexible withdrawal options.',
+    description: 'Withdrawals are disabled in this prototype. Nothing is paid out yet.',
   },
 ];
 
@@ -115,13 +108,13 @@ export const securityFeatures = [
   },
   {
     icon: 'eye',
-    title: 'Regular Independent Reviews',
-    description: 'Ongoing third-party assessments ensure our systems meet evolving security standards.',
+    title: 'Independent Reviews',
+    description: 'No independent security review has been completed yet, so none is claimed.',
   },
   {
     icon: 'lock-keyhole',
-    title: 'Encrypted Cold Storage',
-    description: 'The majority of user funds are held in offline, encrypted cold storage wallets.',
+    title: 'Cold Storage (Planned)',
+    description: 'Cold storage is planned, not implemented. The custody model is still being decided and no funds are held.',
   },
   {
     icon: 'fingerprint',

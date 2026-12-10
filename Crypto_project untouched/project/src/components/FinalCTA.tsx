@@ -22,14 +22,14 @@ export default function FinalCTA() {
               Ready to Trade with Confidence?
             </h2>
             <p className="text-lg text-brand-100 mb-8 max-w-2xl mx-auto">
-              Join over 5 million traders worldwide. Create your free account and
-              start trading in minutes.
+              Create an account and explore the platform. Live trading, deposits and
+                withdrawals are disabled, and there are no users or trading volume yet.
             </p>
             <Link
               to="/sign-up"
               className="inline-flex items-center gap-2 px-8 py-4 text-base font-semibold text-brand-700 bg-white rounded-xl hover:bg-brand-50 transition-all hover:scale-[1.02] shadow-xl"
             >
-              Start Trading
+              Create an Account
               <ArrowRight className="w-5 h-5" />
             </Link>
           </div>

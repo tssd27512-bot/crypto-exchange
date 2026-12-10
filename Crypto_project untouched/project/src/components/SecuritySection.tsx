@@ -28,14 +28,12 @@ export default function SecuritySection() {
               <span className="text-xs font-medium text-brand-700 dark:text-brand-300">Security First</span>
             </div>
             <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white mb-5 leading-tight">
-              Security You Can{' '}
-              <span className="text-gradient">Rely On</span>
+              Security Work in Progress
             </h2>
             <p className="text-gray-600 dark:text-gray-400 mb-6 leading-relaxed">
-              Our platform employs a multi-layered security framework designed to
-              protect your assets at every level. With regular independent reviews
-              and encrypted cold storage, we maintain the highest standards of
-              protection for all users.
+              The security work is still under way. No independent audit has been
+              completed, cold storage is not implemented and no customer funds are
+              held, so none of it is presented here as a finished guarantee.
             </p>
             <a
               href="#"
