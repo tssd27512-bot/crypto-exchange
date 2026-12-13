@@ -1,11 +1,26 @@
+/**
+ * Admin-chat hardening — the operator console now authenticates with the
+ * ordinary Supabase Auth session (no separate token, no Edge Function).
+ *
+ * - Signed-out visitors are sent to the normal sign-in page.
+ * - Signed-in customers (no operator row) see a "not an operator" notice.
+ * - Operators call the database RPCs directly (`admin_list_support_conversations`,
+ *   `admin_get_support_conversation`, `admin_support_reply`,
+ *   `admin_support_set_status`); each RPC re-authorizes via `assert_operator`
+ *   (`support.read` / `support.write`) under the caller's JWT, so this UI
+ *   gating is never the security boundary.
+ * - The password modal changes only the signed-in operator's OWN Supabase
+ *   Auth password (re-authenticate, then `auth.updateUser`).
+ */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Lock, User, ArrowRight, Send, MessageCircle, LogOut,
-  Search, Clock, CheckCircle2, KeyRound, ArrowLeft, RefreshCw,
+  Send, MessageCircle, LogOut,
+  Search, Clock, CheckCircle2, KeyRound, ArrowLeft, RefreshCw, ShieldAlert,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
-import { adminChatUrl, adminChatHeaders } from '@/lib/supabaseEnv';
+import { useAuth } from '@/hooks/useAuth';
+import { useOperator } from '@/hooks/useOperator';
 
 interface Conversation {
   id: string;
@@ -16,6 +31,18 @@ interface Conversation {
   updated_at: string;
 }
 
+/** Shape returned by admin_list_support_conversations. */
+interface ConversationListRow {
+  conversation_id: string;
+  visitor_id: string;
+  visitor_name: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+  last_message_at: string | null;
+}
+
 interface ChatMessage {
   id: string;
   conversation_id: string;
@@ -24,157 +51,97 @@ interface ChatMessage {
   created_at: string;
 }
 
-// Endpoint + headers come from @/lib/supabaseEnv, which normalises
-// VITE_SUPABASE_URL (strips any trailing slash, so the URL can never become
-// `.../admin-chat//login`) and throws a message naming the missing variable
-// instead of requesting `undefined/functions/v1/admin-chat/...`.
+type ThreadPayload = {
+  conversation_id: string;
+  visitor_id: string;
+  visitor_name: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  messages: Array<{ message_id: string; sender: 'visitor' | 'agent'; content: string; created_at: string }>;
+};
 
-export default function AdminPanel() {
-  const [token, setToken] = useState<string | null>(() => sessionStorage.getItem('admin_token'));
-  const [username, setUsername] = useState<string>(() => sessionStorage.getItem('admin_username') || '');
-
-  const handleLogin = (newToken: string, newUsername: string) => {
-    sessionStorage.setItem('admin_token', newToken);
-    sessionStorage.setItem('admin_username', newUsername);
-    setToken(newToken);
-    setUsername(newUsername);
-  };
-
-  const handleLogout = () => {
-    sessionStorage.removeItem('admin_token');
-    sessionStorage.removeItem('admin_username');
-    setToken(null);
-    setUsername('');
-  };
-
-  if (!token) {
-    return <LoginScreen onLogin={handleLogin} />;
+function describeRpcError(message: string): string {
+  if (message.includes('insufficient_privilege') || message.includes('not a registered operator')) {
+    return 'Your operator account is not permitted to do this (support.read/support.write).';
   }
-
-  return <AdminDashboard token={token} username={username} onLogout={handleLogout} />;
+  if (message.includes('is deactivated')) {
+    return 'This operator account is deactivated. Contact a superadmin.';
+  }
+  if (message.includes('JWT') || message.toLowerCase().includes('invalid jwt')) {
+    return 'Your session has expired. Please sign in again.';
+  }
+  return message;
 }
 
-// ============ LOGIN SCREEN ============
+export default function AdminPanel() {
+  const { signOut } = useAuth();
+  const operator = useOperator();
 
-function LoginScreen({ onLogin }: { onLogin: (token: string, username: string) => void }) {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  if (operator.phase === 'loading') {
+    return (
+      <div className="min-h-screen bg-surface-light dark:bg-surface-dark flex items-center justify-center">
+        <div className="flex items-center gap-3 text-sm text-gray-500 dark:text-gray-400">
+          <div className="w-6 h-6 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
+          Checking your session…
+        </div>
+      </div>
+    );
+  }
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
+  if (operator.phase === 'signed-out') {
+    return <Navigate to="/sign-in" replace state={{ from: '/admin' }} />;
+  }
 
-    try {
-      const res = await fetch(`${adminChatUrl()}/login`, {
-        method: 'POST',
-        headers: adminChatHeaders(),
-        body: JSON.stringify({ username, password }),
-      });
-      // A gateway/edge error can return HTML instead of JSON — don't let
-      // `res.json()` blow up into the generic "Network error" branch.
-      const data = await res.json().catch(() => ({} as { error?: string; token?: string; username?: string }));
+  if (operator.phase === 'unavailable') {
+    return (
+      <NoticeScreen
+        title="Operator console unavailable"
+        body={`Operator status could not be verified. ${operator.message}`}
+        onLogout={() => void signOut()}
+      />
+    );
+  }
 
-      if (!res.ok) {
-        setError(data.error || `Login failed (HTTP ${res.status})`);
-        return;
-      }
-      if (!data.token) {
-        setError('Login succeeded but no token was returned. The admin-chat function may need redeploying.');
-        return;
-      }
-
-      onLogin(data.token, data.username || username);
-    } catch (err) {
-      // Surfaces the actionable config message from @/lib/supabaseEnv
-      // (e.g. "Missing VITE_SUPABASE_URL ...") instead of a generic failure.
-      setError(err instanceof Error ? err.message : 'Network error. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  if (operator.phase === 'not-operator') {
+    return (
+      <NoticeScreen
+        title="Not an operator account"
+        body="This signed-in account is a customer account, not a support operator. Operator access requires an admin_users row linked to your Supabase Auth user (see supabase/OPERATOR_BOOTSTRAP.md). Customer accounts can never reply, close conversations, or change operator passwords."
+        onLogout={() => void signOut()}
+      />
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-surface-light dark:bg-surface-dark flex items-center justify-center p-4 transition-colors duration-300">
-      <div className="absolute inset-0 overflow-hidden">
-        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-brand-500/10 rounded-full blur-[120px]" />
-        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-brand-700/10 rounded-full blur-[120px]" />
-      </div>
+    <AdminDashboard
+      role={operator.role}
+      canWrite={operator.canWrite}
+      onLogout={() => void signOut()}
+    />
+  );
+}
 
-      <div className="relative w-full max-w-md">
-        <Link
-          to="/"
-          className="inline-flex items-center gap-1.5 text-sm text-gray-500 dark:text-gray-400 hover:text-brand-600 dark:hover:text-brand-400 transition-colors mb-6"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to site
-        </Link>
-
-        <div className="rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 card-glow p-8">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 flex items-center justify-center glow-purple">
-              <Lock className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold text-gray-900 dark:text-white">Admin Panel</h1>
-              <p className="text-xs text-gray-500 dark:text-gray-400">Live Chat Administration</p>
-            </div>
-          </div>
-
-          {error && (
-            <div className="mb-4 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200/40 dark:border-red-500/20 px-4 py-3">
-              <span className="text-sm text-red-600 dark:text-red-400">{error}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Username</label>
-              <div className="relative">
-                <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-                <input
-                  type="text"
-                  required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="admin"
-                  className="w-full pl-11 pr-4 py-3 text-sm rounded-xl bg-gray-50 dark:bg-surface-dark-3 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:border-brand-500 dark:focus:border-brand-600 focus:ring-2 focus:ring-brand-500/20 transition-all"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Password</label>
-              <div className="relative">
-                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password"
-                  className="w-full pl-11 pr-4 py-3 text-sm rounded-xl bg-gray-50 dark:bg-surface-dark-3 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:border-brand-500 dark:focus:border-brand-600 focus:ring-2 focus:ring-brand-500/20 transition-all"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white bg-gradient-to-r from-brand-600 to-brand-700 rounded-xl hover:from-brand-500 hover:to-brand-600 transition-all glow-purple disabled:opacity-50"
-            >
-              {loading ? 'Signing in...' : 'Sign In'}
-              {!loading && <ArrowRight className="w-4 h-4" />}
-            </button>
-          </form>
-
-          <div className="mt-6 rounded-xl bg-brand-50 dark:bg-brand-950/30 border border-brand-200/30 dark:border-brand-800/20 px-4 py-3">
-            <p className="text-xs text-brand-700 dark:text-brand-300">
-              Default credentials: <span className="font-mono font-semibold">admin / admin123</span>
-            </p>
-          </div>
+function NoticeScreen({ title, body, onLogout }: { title: string; body: string; onLogout: () => void }) {
+  return (
+    <div className="min-h-screen bg-surface-light dark:bg-surface-dark flex items-center justify-center p-6">
+      <div className="max-w-md rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 card-glow p-6 text-center">
+        <ShieldAlert className="w-8 h-8 text-amber-500 mx-auto mb-3" />
+        <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">{title}</h2>
+        <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">{body}</p>
+        <div className="flex items-center justify-center gap-3">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10 transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Back to site
+          </Link>
+          <button
+            onClick={onLogout}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-brand-600 text-white hover:bg-brand-700 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" /> Sign out
+          </button>
         </div>
       </div>
     </div>
@@ -183,12 +150,13 @@ function LoginScreen({ onLogin }: { onLogin: (token: string, username: string) =
 
 // ============ ADMIN DASHBOARD ============
 
-function AdminDashboard({ token, username, onLogout }: { token: string; username: string; onLogout: () => void }) {
+function AdminDashboard({ role, canWrite, onLogout }: { role: string | null; canWrite: boolean; onLogout: () => void }) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [replyText, setReplyText] = useState('');
   const [loading, setLoading] = useState(true);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -197,62 +165,72 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
 
-  // Fetch conversations
+  // List conversations via the audited operator RPC (support.read).
   const fetchConversations = useCallback(async () => {
-    try {
-      const res = await fetch(`${adminChatUrl()}/conversations`, {
-        method: 'POST',
-        headers: adminChatHeaders(),
-        body: JSON.stringify({ token }),
-      });
-      const data = await res.json();
-      if (res.ok && data.conversations) {
-        setConversations(data.conversations);
-      }
-    } catch {
-      // ignore
+    const { data, error } = await supabase.rpc('admin_list_support_conversations', {
+      p_status: null,
+      p_limit: 200,
+      p_offset: 0,
+    });
+    if (error) {
+      setActionError(describeRpcError(error.message));
+    } else {
+      const rows = (data ?? []) as ConversationListRow[];
+      setConversations(
+        rows.map((r) => ({
+          id: r.conversation_id,
+          visitor_id: r.visitor_id,
+          visitor_name: r.visitor_name,
+          status: r.status,
+          created_at: r.created_at,
+          updated_at: r.updated_at,
+        })),
+      );
     }
     setLoading(false);
-  }, [token]);
+  }, []);
 
-  // Fetch messages for selected conversation
+  // Load one thread via the audited operator RPC (support.read).
   const fetchMessages = useCallback(async (convId: string) => {
-    try {
-      const res = await fetch(`${adminChatUrl()}/messages`, {
-        method: 'POST',
-        headers: adminChatHeaders(),
-        body: JSON.stringify({ token, conversationId: convId }),
-      });
-      const data = await res.json();
-      if (res.ok && data.messages) {
-        setMessages(data.messages);
-      }
-    } catch {
-      // ignore
+    const { data, error } = await supabase.rpc('admin_get_support_conversation', {
+      p_conversation_id: convId,
+    });
+    if (error) {
+      setActionError(describeRpcError(error.message));
+      return;
     }
-  }, [token]);
+    const thread = data as ThreadPayload;
+    setMessages(
+      (thread.messages ?? []).map((m) => ({
+        id: m.message_id,
+        conversation_id: thread.conversation_id,
+        sender: m.sender,
+        content: m.content,
+        created_at: m.created_at,
+      })),
+    );
+  }, []);
 
-  // Initial load
   useEffect(() => {
-    fetchConversations();
+    void fetchConversations();
   }, [fetchConversations]);
 
   // Poll conversations every 5 seconds for new ones
   useEffect(() => {
-    const interval = setInterval(fetchConversations, 5000);
+    const interval = setInterval(() => void fetchConversations(), 5000);
     return () => clearInterval(interval);
   }, [fetchConversations]);
 
-  // Load messages when selecting a conversation
   useEffect(() => {
     if (selectedId) {
-      fetchMessages(selectedId);
+      void fetchMessages(selectedId);
     } else {
       setMessages([]);
     }
   }, [selectedId, fetchMessages]);
 
-  // Subscribe to realtime messages for selected conversation
+  // Realtime: delivery follows the chat SELECT RLS policies, so an operator
+  // only receives payloads for conversations they may read.
   useEffect(() => {
     if (!selectedId) return;
 
@@ -272,16 +250,15 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
             if (prev.some((m) => m.id === newMsg.id)) return prev;
             return [...prev, newMsg];
           });
-        }
+        },
       )
       .subscribe();
 
     return () => {
-      supabase.removeChannel(channel);
+      void supabase.removeChannel(channel);
     };
   }, [selectedId]);
 
-  // Auto-scroll
   useEffect(() => {
     scrollToBottom();
   }, [messages, scrollToBottom]);
@@ -292,6 +269,7 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
 
     const content = replyText.trim();
     setReplyText('');
+    setActionError(null);
 
     // Optimistic
     const tempId = `temp_${Date.now()}`;
@@ -306,30 +284,37 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
       },
     ]);
 
-    await fetch(`${adminChatUrl()}/reply`, {
-      method: 'POST',
-      headers: adminChatHeaders(),
-      body: JSON.stringify({ token, conversationId: selectedId, content }),
+    // support.write is enforced inside the RPC; canWrite only gates the UI.
+    const { error } = await supabase.rpc('admin_support_reply', {
+      p_conversation_id: selectedId,
+      p_content: content,
     });
+    if (error) {
+      setActionError(describeRpcError(error.message));
+      void fetchMessages(selectedId);
+    }
 
-    // Refresh conversations to update order
-    fetchConversations();
+    void fetchConversations();
   };
 
   const handleCloseConversation = async () => {
     if (!selectedId) return;
-    await fetch(`${adminChatUrl()}/close`, {
-      method: 'POST',
-      headers: adminChatHeaders(),
-      body: JSON.stringify({ token, conversationId: selectedId }),
+    setActionError(null);
+    const { error } = await supabase.rpc('admin_support_set_status', {
+      p_conversation_id: selectedId,
+      p_status: 'closed',
     });
-    fetchConversations();
+    if (error) {
+      setActionError(describeRpcError(error.message));
+    }
+    void fetchConversations();
+    void fetchMessages(selectedId);
   };
 
   const filteredConversations = conversations.filter(
     (c) =>
       c.visitor_name?.toLowerCase().includes(search.toLowerCase()) ||
-      c.visitor_id.toLowerCase().includes(search.toLowerCase())
+      c.visitor_id.toLowerCase().includes(search.toLowerCase()),
   );
 
   const selectedConversation = conversations.find((c) => c.id === selectedId);
@@ -338,7 +323,6 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
     <div className="min-h-screen bg-surface-light-2 dark:bg-surface-dark flex transition-colors duration-300">
       {/* Sidebar: Conversation list */}
       <div className="w-80 shrink-0 border-r border-gray-200 dark:border-white/5 bg-white dark:bg-surface-dark-2 flex flex-col h-screen sticky top-0">
-        {/* Header */}
         <div className="px-4 py-4 border-b border-gray-200 dark:border-white/5 shrink-0">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
@@ -351,7 +335,7 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
               <button
                 onClick={() => setShowSettings(true)}
                 className="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5 hover:text-brand-600 dark:hover:text-brand-400 transition-colors"
-                title="Change password"
+                title="Change my password"
               >
                 <KeyRound className="w-4 h-4" />
               </button>
@@ -364,6 +348,10 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
               </button>
             </div>
           </div>
+          <p className="text-[11px] text-gray-400 dark:text-gray-500 mb-2">
+            Operator role: <span className="font-medium">{role ?? '—'}</span>
+            {canWrite ? '' : ' · read-only (support.read only)'}
+          </p>
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
             <input
@@ -376,7 +364,6 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
           </div>
         </div>
 
-        {/* Conversation list */}
         <div className="flex-1 overflow-y-auto">
           {loading && (
             <div className="flex items-center justify-center py-8">
@@ -425,7 +412,6 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
       <div className="flex-1 flex flex-col h-screen">
         {selectedId ? (
           <>
-            {/* Chat header */}
             <div className="px-6 py-4 border-b border-gray-200 dark:border-white/5 bg-white dark:bg-surface-dark-2 flex items-center justify-between shrink-0">
               <div>
                 <h2 className="text-sm font-semibold text-gray-900 dark:text-white">
@@ -437,15 +423,15 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
               </div>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={fetchConversations}
+                  onClick={() => void fetchConversations()}
                   className="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors"
                   title="Refresh"
                 >
                   <RefreshCw className="w-4 h-4" />
                 </button>
-                {selectedConversation?.status === 'open' && (
+                {canWrite && selectedConversation?.status === 'open' && (
                   <button
-                    onClick={handleCloseConversation}
+                    onClick={() => void handleCloseConversation()}
                     className="px-3 py-1.5 text-xs font-medium rounded-lg bg-gray-100 dark:bg-white/5 text-gray-600 dark:text-gray-400 hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 transition-colors"
                   >
                     Close
@@ -454,7 +440,12 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
               </div>
             </div>
 
-            {/* Messages */}
+            {actionError && (
+              <div className="px-6 py-2 bg-red-50 dark:bg-red-500/10 border-b border-red-200/40 dark:border-red-500/20 text-sm text-red-600 dark:text-red-400">
+                {actionError}
+              </div>
+            )}
+
             <div className="flex-1 overflow-y-auto p-6 space-y-3">
               {messages.length === 0 && (
                 <div className="text-center py-12">
@@ -485,25 +476,30 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Reply input */}
-            <form onSubmit={handleReply} className="px-6 py-4 border-t border-gray-200 dark:border-white/5 bg-white dark:bg-surface-dark-2 shrink-0">
-              <div className="flex items-center gap-2 rounded-xl bg-gray-50 dark:bg-surface-dark-3 border border-gray-200 dark:border-white/10 px-4 py-2.5">
-                <input
-                  type="text"
-                  value={replyText}
-                  onChange={(e) => setReplyText(e.target.value)}
-                  placeholder="Type your reply..."
-                  className="flex-1 bg-transparent text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={!replyText.trim()}
-                  className="p-2 text-brand-600 dark:text-brand-400 disabled:opacity-40 hover:text-brand-700 dark:hover:text-brand-300 transition-colors"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
+            {canWrite ? (
+              <form onSubmit={handleReply} className="px-6 py-4 border-t border-gray-200 dark:border-white/5 bg-white dark:bg-surface-dark-2 shrink-0">
+                <div className="flex items-center gap-2 rounded-xl bg-gray-50 dark:bg-surface-dark-3 border border-gray-200 dark:border-white/10 px-4 py-2.5">
+                  <input
+                    type="text"
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    placeholder="Type your reply..."
+                    className="flex-1 bg-transparent text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!replyText.trim()}
+                    className="p-2 text-brand-600 dark:text-brand-400 disabled:opacity-40 hover:text-brand-700 dark:hover:text-brand-300 transition-colors"
+                  >
+                    <Send className="w-4 h-4" />
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="px-6 py-4 border-t border-gray-200 dark:border-white/5 bg-gray-50/60 dark:bg-surface-dark-2 shrink-0 text-xs text-gray-400 dark:text-gray-500">
+                Read-only role: replies and closing require support.write.
               </div>
-            </form>
+            )}
           </>
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center">
@@ -516,17 +512,19 @@ function AdminDashboard({ token, username, onLogout }: { token: string; username
         )}
       </div>
 
-      {/* Settings modal */}
-      {showSettings && (
-        <SettingsModal token={token} onClose={() => setShowSettings(false)} />
-      )}
+      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
     </div>
   );
 }
 
 // ============ SETTINGS MODAL ============
 
-function SettingsModal({ token, onClose }: { token: string; onClose: () => void }) {
+/**
+ * Changes ONLY the signed-in operator's own Supabase Auth password.
+ * There is no path here (or anywhere) to reset another operator's password.
+ */
+function SettingsModal({ onClose }: { onClose: () => void }) {
+  const { user } = useAuth();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -542,24 +540,29 @@ function SettingsModal({ token, onClose }: { token: string; onClose: () => void 
       setError('New passwords do not match');
       return;
     }
-
     if (newPassword.length < 6) {
-      setError('New password must be at least 6 characters');
+      setError('Password must be at least 6 characters');
+      return;
+    }
+    if (!user?.email) {
+      setError('No signed-in operator session found.');
       return;
     }
 
     setLoading(true);
-
     try {
-      const res = await fetch(`${adminChatUrl()}/change-password`, {
-        method: 'POST',
-        headers: adminChatHeaders(),
-        body: JSON.stringify({ token, currentPassword, newPassword }),
+      // Re-authenticate as the current user, then update the password.
+      const { error: reauthError } = await supabase.auth.signInWithPassword({
+        email: user.email,
+        password: currentPassword,
       });
-      const data = await res.json();
-
-      if (!res.ok) {
-        setError(data.error || 'Failed to change password');
+      if (reauthError) {
+        setError('Current password is incorrect');
+        return;
+      }
+      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
+      if (updateError) {
+        setError(updateError.message || 'Failed to change password');
         return;
       }
 
@@ -588,7 +591,7 @@ function SettingsModal({ token, onClose }: { token: string; onClose: () => void 
           <div className="w-10 h-10 rounded-xl bg-brand-50 dark:bg-brand-950/40 flex items-center justify-center">
             <KeyRound className="w-5 h-5 text-brand-600 dark:text-brand-400" />
           </div>
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Change Admin Password</h3>
+          <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Change My Operator Password</h3>
         </div>
 
         {success && (

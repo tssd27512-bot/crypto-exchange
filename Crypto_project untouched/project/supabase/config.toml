@@ -1,2 +1,6 @@
-[functions.admin-chat]
-verify_jwt = false
+# Admin-chat hardening (20261005100210): the legacy `admin-chat` Edge Function
+# and its shared static-token design are retired. Operator and customer chat
+# call Postgres RPCs directly under the caller's Supabase Auth JWT; there is
+# no custom function (and therefore no custom CORS surface) to configure here.
+# The `market-data-reference` function added by PR #15 is intentionally not
+# declared in this branch's config — it does not exist on main yet.

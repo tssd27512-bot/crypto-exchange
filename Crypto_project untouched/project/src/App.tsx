@@ -74,7 +74,7 @@ function App() {
         <Route path="/kyc" element={<Protected><KYCVerification /></Protected>} />
         <Route path="/faq" element={<Protected><SupportFAQs /></Protected>} />
         <Route path="/support" element={<Protected><SupportFAQs /></Protected>} />
-        {/* Admin console keeps its own token-based auth path (unchanged). */}
+        {/* Operator console gatekept inside AdminPanel via useOperator (support.read/write via RPCs). */}
         <Route path="/admin" element={<AdminPanel />} />
       </Routes>
     </AuthProvider>

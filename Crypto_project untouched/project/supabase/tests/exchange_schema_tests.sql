@@ -291,4 +291,4 @@ select t.expect('pre-existing chat/admin tables are unchanged by the exchange mi
         (select count(*) from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)::text, ',' order by c.relname)
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relname in ('chat_conversations','chat_messages','admin_users')$q$,
-  'admin_users:true:0,chat_conversations:true:3,chat_messages:true:2');
+  'admin_users:true:0,chat_conversations:true:1,chat_messages:true:1');

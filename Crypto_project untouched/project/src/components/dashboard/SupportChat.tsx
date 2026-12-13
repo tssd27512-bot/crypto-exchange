@@ -1,6 +1,19 @@
+/**
+ * Authenticated customer support chat (admin-chat hardening).
+ *
+ * Support conversations belong to the signed-in user: identity is always
+ * `auth.uid()` taken from the session JWT by the database RPCs — never a
+ * client-generated visitor id. Opening the widget calls
+ * `start_support_conversation()` (find-or-create own open conversation,
+ * server-side welcome message) and sends go through
+ * `post_support_message()` (ownership-checked, sender forced to 'visitor').
+ * Reads use the chat tables directly, which RLS scopes to the owner; other
+ * customers' conversations are invisible here and over Realtime.
+ */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { MessageCircle, X, Send, User } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
 
 interface ChatMessage {
   id: string;
@@ -10,93 +23,59 @@ interface ChatMessage {
   created_at: string;
 }
 
-function getOrCreateVisitorId(): string {
-  const KEY = 'gtvx_visitor_id';
-  let id = localStorage.getItem(KEY);
-  if (!id) {
-    id = `v_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    localStorage.setItem(KEY, id);
-  }
-  return id;
-}
-
-function getOrCreateVisitorName(): string {
-  const KEY = 'gtvx_visitor_name';
-  let name = localStorage.getItem(KEY);
-  if (!name) {
-    const num = Math.floor(Math.random() * 9000 + 1000);
-    name = `Guest${num}`;
-    localStorage.setItem(KEY, name);
-  }
-  return name;
-}
+type StartResult = { conversation_id: string; created: boolean };
 
 export default function SupportChat() {
+  const { session } = useAuth();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [agentOnline, setAgentOnline] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [agentOnline] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const visitorId = useRef(getOrCreateVisitorId());
-  const visitorName = useRef(getOrCreateVisitorName());
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
 
-  // Load or create conversation when chat opens
+  // Load or create the signed-in user's conversation when chat opens.
   useEffect(() => {
-    if (!open || conversationId) return;
+    if (!open || conversationId || !session) return;
 
     (async () => {
       setLoading(true);
-      // Check if conversation exists for this visitor
-      const { data: existing } = await supabase
-        .from('chat_conversations')
-        .select('id, status')
-        .eq('visitor_id', visitorId.current)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      setError(null);
+      const { data, error: startError } = await supabase.rpc('start_support_conversation');
+      if (startError || !data) {
+        setError(
+          startError
+            ? 'Support chat is not available yet. Please try again later.'
+            : 'Support chat could not be started.',
+        );
+        setLoading(false);
+        return;
+      }
+      const result = data as StartResult;
+      const convId = result.conversation_id;
+      setConversationId(convId);
 
-      if (existing && existing.status === 'open') {
-        setConversationId(existing.id);
-        // Load messages
-        const { data: msgs } = await supabase
-          .from('chat_messages')
-          .select('*')
-          .eq('conversation_id', existing.id)
-          .order('created_at', { ascending: true });
-        if (msgs) setMessages(msgs as ChatMessage[]);
-      } else {
-        // Create new conversation
-        const { data: conv, error } = await supabase
-          .from('chat_conversations')
-          .insert({
-            visitor_id: visitorId.current,
-            visitor_name: visitorName.current,
-            status: 'open',
-          })
-          .select('id')
-          .single();
-
-        if (!error && conv) {
-          setConversationId(conv.id);
-          // Add welcome message
-          await supabase.from('chat_messages').insert({
-            conversation_id: conv.id,
-            sender: 'agent',
-            content: `Welcome to GlobalTradeVX! I'm a real support agent. How can I help you today?`,
-          });
-        }
+      const { data: msgs, error: msgsError } = await supabase
+        .from('chat_messages')
+        .select('*')
+        .eq('conversation_id', convId)
+        .order('created_at', { ascending: true });
+      if (msgsError) {
+        setError('Messages could not be loaded.');
+      } else if (msgs) {
+        setMessages(msgs as ChatMessage[]);
       }
       setLoading(false);
     })();
-  }, [open, conversationId]);
+  }, [open, conversationId, session]);
 
-  // Subscribe to new messages via realtime
+  // Subscribe to new messages via realtime (RLS-scoped to this owner).
   useEffect(() => {
     if (!conversationId) return;
 
@@ -116,16 +95,15 @@ export default function SupportChat() {
             if (prev.some((m) => m.id === newMsg.id)) return prev;
             return [...prev, newMsg];
           });
-        }
+        },
       )
       .subscribe();
 
     return () => {
-      supabase.removeChannel(channel);
+      void supabase.removeChannel(channel);
     };
   }, [conversationId]);
 
-  // Auto-scroll on new messages
   useEffect(() => {
     scrollToBottom();
   }, [messages, scrollToBottom]);
@@ -136,6 +114,7 @@ export default function SupportChat() {
 
     const content = input.trim();
     setInput('');
+    setError(null);
 
     // Optimistic: add message immediately
     const tempId = `temp_${Date.now()}`;
@@ -150,18 +129,18 @@ export default function SupportChat() {
       },
     ]);
 
-    await supabase.from('chat_messages').insert({
-      conversation_id: conversationId,
-      sender: 'visitor',
-      content,
+    const { error: sendError } = await supabase.rpc('post_support_message', {
+      p_conversation_id: conversationId,
+      p_content: content,
     });
-
-    // Bump conversation updated_at
-    await supabase
-      .from('chat_conversations')
-      .update({ updated_at: new Date().toISOString() })
-      .eq('id', conversationId);
+    if (sendError) {
+      setError('Your message could not be sent. Please try again.');
+    }
   };
+
+  // Support chat is bound to the signed-in account; signed-out visitors use
+  // the FAQ page instead (unauthenticated visitor chat was retired).
+  if (!session) return null;
 
   return (
     <>
@@ -198,10 +177,13 @@ export default function SupportChat() {
                 <div className="w-6 h-6 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
               </div>
             )}
-            {!loading && messages.length === 0 && (
+            {!loading && messages.length === 0 && !error && (
               <p className="text-xs text-gray-400 dark:text-gray-600 text-center py-4">
                 Start typing to chat with a support agent.
               </p>
+            )}
+            {error && (
+              <p className="text-xs text-red-500 dark:text-red-400 text-center py-4">{error}</p>
             )}
             {messages.map((msg) => (
               <div
