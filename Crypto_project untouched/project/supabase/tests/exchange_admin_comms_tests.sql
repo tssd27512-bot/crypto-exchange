@@ -8,10 +8,11 @@
 --
 -- What it proves, section by section:
 --   C0  fixtures: synthetic users, one operator per role, a visitor conversation
---   C1  support management: role-scoped list/read over the EXISTING chat tables,
---       the user-side chat RLS is UNCHANGED (3 + 2 policies, still world-readable)
+--   C1  support management: role-scoped list/read over the EXISTING chat tables;
+--       user-side chat RLS is the hardened own-or-operator shape (1 + 1 policies,
+--       migration 20261005100210) and anon can no longer read chat at all
 --   C2  operator replies land in chat_messages as sender = agent, are visible to
---       anon (the visitor path), and write an audit row with a real actor
+--       the conversation owner, and write an audit row with a real actor
 --   C3  close/reopen is audited, refuses a no-op, and blocks replying
 --   C4  notification RPC authz per role + audit rows with a non-NULL actor
 --   C5  notification RLS: own + broadcast visible, other users' invisible, anon
@@ -23,7 +24,8 @@
 --   C8  v_admin_liquidity: honest empty state on a fresh market, correct
 --       aggregates once real orders rest, and agreement with the raw orders table
 --   C9  v_admin_alerts: restrictions + risk flags + recent security events, scoped
---   C10 the ACL surface: no new admin function is client-callable, none can create
+--   C10 the ACL surface: support RPCs are authenticated-only (JWT + assert_operator),
+--       the other admin functions stay service_role-only, none can create
 --       money, and the RLS/policy shape of the two new tables is as documented
 --   C11 app_settings and the ledger are exactly as they were before the suite
 --
@@ -142,6 +144,70 @@ exception when others then
 end;
 $fn$;
 
+-- Chat calls run AS authenticated with a simulated JWT subject
+-- (request.jwt.claims.sub): the post-hardening call path (auth.uid() ->
+-- admin_users.auth_user_id). NOT a signed-JWT integration test; that needs
+-- the local Supabase stack (see exchange_admin_chat_hardening_tests.sql K-note).
+create or replace function public.c_chat_expect(p_label text, p_username text, p_sql text, p_expected text)
+returns void language plpgsql as $fn$
+declare v_actual text; v_sub uuid;
+begin
+  select auth_user_id into v_sub from public.admin_users where username = p_username;
+  if v_sub is null then
+    raise notice 'FAIL  % fixture operator % has no auth_user_id', p_label, p_username;
+    insert into public.c_res(label, ok) values (p_label, false);
+    return;
+  end if;
+  begin
+    execute 'set local role authenticated';
+    perform set_config('request.jwt.claims.sub', v_sub::text, true);
+    execute p_sql into v_actual;
+    if v_actual is not distinct from p_expected then
+      raise notice 'PASS  % = %', p_label, coalesce(v_actual, 'NULL');
+      insert into public.c_res(label, ok) values (p_label, true);
+    else
+      raise notice 'FAIL  % expected [%] got [%]', p_label, p_expected, coalesce(v_actual, 'NULL');
+      insert into public.c_res(label, ok) values (p_label, false);
+    end if;
+  exception when others then
+    raise notice 'FAIL  % raised % (%)', p_label, sqlerrm, sqlstate;
+    insert into public.c_res(label, ok) values (p_label, false);
+  end;
+  execute 'reset role';
+  perform set_config('request.jwt.claims.sub', '', true);
+end;
+$fn$;
+
+create or replace function public.c_chat_expect_error(p_label text, p_username text, p_sql text, p_fragment text)
+returns void language plpgsql as $fn$
+declare v_actual text; v_sub uuid;
+begin
+  select auth_user_id into v_sub from public.admin_users where username = p_username;
+  if v_sub is null then
+    raise notice 'FAIL  % fixture operator % has no auth_user_id', p_label, p_username;
+    insert into public.c_res(label, ok) values (p_label, false);
+    return;
+  end if;
+  begin
+    execute 'set local role authenticated';
+    perform set_config('request.jwt.claims.sub', v_sub::text, true);
+    execute p_sql into v_actual;
+    raise notice 'FAIL  % was ALLOWED (returned %)', p_label, coalesce(v_actual, 'NULL');
+    insert into public.c_res(label, ok) values (p_label || ' (was allowed)', false);
+  exception when others then
+    if p_fragment is null or p_fragment = '' or sqlerrm ilike '%' || p_fragment || '%' then
+      raise notice 'PASS  % blocked [%] %', p_label, sqlstate, sqlerrm;
+      insert into public.c_res(label, ok) values (p_label, true);
+    else
+      raise notice 'FAIL  % blocked by the WRONG error [%] % (wanted %)', p_label, sqlstate, sqlerrm, p_fragment;
+      insert into public.c_res(label, ok) values (p_label || ' (wrong error)', false);
+    end if;
+  end;
+  execute 'reset role';
+  perform set_config('request.jwt.claims.sub', '', true);
+end;
+$fn$;
+
 -- run a statement AS a client role (used to exercise the visitor / anon chat path)
 create or replace function public.c_run_as(p_label text, p_role text, p_sql text)
 returns void language plpgsql as $fn$
@@ -197,14 +263,15 @@ select public.c_run('C0 create the auth identities the JWT-mapped operators sign
   $q$insert into auth.users (id, email) values
        ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa001', 'comms-op-super@example.test'),
        ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa002', 'comms-op-comp@example.test'),
-       ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa003', 'comms-op-supp@example.test')$q$);
+       ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa003', 'comms-op-supp@example.test'),
+       ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa004', 'comms-op-ro@example.test')$q$);
 
 select public.c_run('C0 provision one operator per role',
   $q$insert into public.admin_users (username, password_hash, operator_role, auth_user_id, display_name) values
        ('c_super', 'fixture', 'superadmin', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa001', 'comms fixture superadmin'),
        ('c_comp',  'fixture', 'compliance', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa002', 'comms fixture compliance'),
        ('c_supp',  'fixture', 'support',    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa003', 'comms fixture support'),
-       ('c_ro',    'fixture', 'readonly',   null, 'comms fixture auditor')$q$);
+       ('c_ro',    'fixture', 'readonly',   'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa004', 'comms fixture auditor')$q$);
 
 select public.c_run('C0 record the operator ids',
   $q$insert into public.c_op (username, id) select username, id from public.admin_users
@@ -215,33 +282,36 @@ select public.c_run('C0 fund c_u1 with BTC and ETH so real orders can rest',
 select public.c_run('C0 ... and with ETH',
   $q$select public.c_fund('99999999-9999-9999-9999-999999990001','ETH', 1000000000000000000)$q$);
 
--- the visitor path: an anonymous browser opens a conversation and writes two messages
-select public.c_run_as('C0 an anon visitor opens a chat conversation', 'anon',
-  $q$insert into public.chat_conversations (id, visitor_id, visitor_name, status)
-     values ('cccccccc-cccc-cccc-cccc-cccccccc0001', 'visitor-c1', 'fixture visitor', 'open')$q$);
+-- the customer path (hardened): the conversation belongs to c_u1 (auth.uid()).
+-- Fixture rows are inserted as owner (direct inserts are revoked from
+-- authenticated by design; the RPC write path is proven by
+-- exchange_admin_chat_hardening_tests.sql).
+select public.c_run('C0 the customer (c_u1) owns one chat conversation',
+  $q$insert into public.chat_conversations (id, user_id, visitor_id, visitor_name, status)
+     values ('cccccccc-cccc-cccc-cccc-cccccccc0001', '99999999-9999-9999-9999-999999990001', 'visitor-c1', 'fixture visitor', 'open')$q$);
 
-select public.c_run_as('C0 the visitor writes a first message', 'anon',
+select public.c_run('C0 the customer writes a first message (fixture insert)',
   $q$insert into public.chat_messages (conversation_id, sender, content)
      values ('cccccccc-cccc-cccc-cccc-cccccccc0001', 'visitor', 'Hello, my deposit has not arrived.')$q$);
 
-select public.c_run_as('C0 the visitor writes a second message', 'anon',
+select public.c_run('C0 the customer writes a second message (fixture insert)',
   $q$insert into public.chat_messages (conversation_id, sender, content)
      values ('cccccccc-cccc-cccc-cccc-cccccccc0001', 'visitor', 'It was 0.01 BTC an hour ago.')$q$);
 
 -- ===========================================================================
 \echo '=== C1. support management: role-scoped reads over the EXISTING chat tables'
 -- ===========================================================================
-select public.c_expect_as('C1 support lists conversations (support.read allowed)', 'c_supp',
+select public.c_chat_expect('C1 support lists conversations (support.read allowed)', 'c_supp',
   $q$select (count(*) > 0)::text from public.admin_list_support_conversations()$q$, 'true');
 
-select public.c_expect_as('C1 readonly (the auditor) can list them too', 'c_ro',
+select public.c_chat_expect('C1 readonly (the auditor) can list them too', 'c_ro',
   $q$select (count(*) > 0)::text from public.admin_list_support_conversations()$q$, 'true');
 
-select public.c_expect_as('C1 support reads one thread with both visitor messages', 'c_supp',
+select public.c_chat_expect('C1 support reads one thread with both visitor messages', 'c_supp',
   $q$select jsonb_array_length(public.admin_get_support_conversation('cccccccc-cccc-cccc-cccc-cccccccc0001', null)->'messages')::text$q$,
   '2');
 
-select public.c_expect_as('C1 the thread reports its status', 'c_supp',
+select public.c_chat_expect('C1 the thread reports its status', 'c_supp',
   $q$select public.admin_get_support_conversation('cccccccc-cccc-cccc-cccc-cccccccc0001', null)->>'status'$q$,
   'open');
 
@@ -254,11 +324,11 @@ select public.c_expect('C1 listing conversations is audited with a real actor',
   $q$select count(*)::text from public.security_audit_log
         where action = 'admin.support.conversations_listed' and actor_id is not null$q$, '2');
 
-select public.c_expect_error_as('C1 an unknown conversation is refused', 'c_supp',
+select public.c_chat_expect_error('C1 an unknown conversation is refused', 'c_supp',
   $q$select public.admin_get_support_conversation('cccccccc-cccc-cccc-cccc-ccccccccdead', null)::text$q$,
   'unknown conversation');
 
-select public.c_expect_error_as('C1 readonly may NOT write to a conversation (support.write denied)', 'c_ro',
+select public.c_chat_expect_error('C1 readonly may NOT write to a conversation (support.write denied)', 'c_ro',
   $q$select public.admin_support_reply('cccccccc-cccc-cccc-cccc-cccccccc0001','nope',null)::text$q$,
   'not permitted to perform support.write');
 
@@ -266,19 +336,23 @@ select public.c_expect_error('C1 anon cannot call the operator support RPC at al
   $q$select count(*)::text from public.admin_list_support_conversations()$q$,
   'permission denied for function', 'anon');
 
-select public.c_expect('C1 the user-side chat RLS is UNCHANGED: anon still reads the conversation',
+select public.c_expect_error('C1 the hardened chat RLS: anon can no longer read the conversation',
   $q$select count(*)::text from public.chat_messages where conversation_id = 'cccccccc-cccc-cccc-cccc-cccccccc0001'$q$,
-  '2', 'anon');
+  'permission denied for table chat_messages', 'anon');
 
-select public.c_expect('C1 ... and the original chat policies are untouched (3 + 2)',
+select public.c_expect('C1 the owner (c_u1) CAN read their own conversation messages',
+  $q$select count(*)::text from public.chat_messages where conversation_id = 'cccccccc-cccc-cccc-cccc-cccccccc0001'$q$,
+  '2', 'authenticated', '99999999-9999-9999-9999-999999990001');
+
+select public.c_expect('C1 ... and the hardened chat policies are exactly one SELECT each (1 + 1)',
   $q$select (select count(*) from pg_policies where schemaname='public' and tablename='chat_conversations')::text
         || '/' || (select count(*) from pg_policies where schemaname='public' and tablename='chat_messages')::text$q$,
-  '3/2');
+  '1/1');
 
 -- ===========================================================================
 \echo '=== C2. operator reply: stored as agent, visible to the visitor, audited'
 -- ===========================================================================
-select public.c_expect_as('C2 support posts an operator reply', 'c_supp',
+select public.c_chat_expect('C2 support posts an operator reply', 'c_supp',
   $q$select (public.admin_support_reply('cccccccc-cccc-cccc-cccc-cccccccc0001',
         'Thanks — an operator is looking into this.', null) is not null)::text$q$, 'true');
 
@@ -291,10 +365,15 @@ select public.c_expect('C2 ... carrying exactly the operator text',
         where conversation_id = 'cccccccc-cccc-cccc-cccc-cccccccc0001' and sender = 'agent'$q$,
   'Thanks — an operator is looking into this.');
 
-select public.c_expect('C2 the visitor (anon, unchanged RLS) can read the operator reply',
+select public.c_expect('C2 the owner (c_u1) can read the operator reply',
   $q$select count(*)::text from public.chat_messages
         where conversation_id = 'cccccccc-cccc-cccc-cccc-cccccccc0001' and sender = 'agent'$q$,
-  '1', 'anon');
+  '1', 'authenticated', '99999999-9999-9999-9999-999999990001');
+
+select public.c_expect_error('C2 anon can no longer read the operator reply',
+  $q$select count(*)::text from public.chat_messages
+        where conversation_id = 'cccccccc-cccc-cccc-cccc-cccccccc0001' and sender = 'agent'$q$,
+  'permission denied for table chat_messages', 'anon');
 
 select public.c_expect('C2 the reply is audited with a real actor and the message id',
   $q$select count(*)::text from public.security_audit_log a
@@ -304,14 +383,14 @@ select public.c_expect('C2 the reply is audited with a real actor and the messag
                               where conversation_id = 'cccccccc-cccc-cccc-cccc-cccccccc0001' and sender = 'agent')$q$,
   '1');
 
-select public.c_expect_error_as('C2 an empty reply is refused', 'c_supp',
+select public.c_chat_expect_error('C2 an empty reply is refused', 'c_supp',
   $q$select public.admin_support_reply('cccccccc-cccc-cccc-cccc-cccccccc0001','   ',null)::text$q$,
   'between 1 and 4000 characters');
 
 -- ===========================================================================
 \echo '=== C3. close / reopen — audited, no-op refused, replying blocked while closed'
 -- ===========================================================================
-select public.c_expect_as('C3 support closes the conversation', 'c_supp',
+select public.c_chat_expect('C3 support closes the conversation', 'c_supp',
   $q$select public.admin_support_set_status('cccccccc-cccc-cccc-cccc-cccccccc0001','closed',null)->>'status_after'$q$,
   'closed');
 
@@ -321,15 +400,15 @@ select public.c_expect('C3 closing is audited with before/after and a real actor
           and actor_id = (select id from public.c_op where username = 'c_supp')
           and details ? 'before' and details ? 'after'$q$, '1');
 
-select public.c_expect_error_as('C3 closing twice is refused', 'c_supp',
+select public.c_chat_expect_error('C3 closing twice is refused', 'c_supp',
   $q$select public.admin_support_set_status('cccccccc-cccc-cccc-cccc-cccccccc0001','closed',null)::text$q$,
   'is already closed');
 
-select public.c_expect_error_as('C3 a closed conversation cannot be replied to', 'c_supp',
+select public.c_chat_expect_error('C3 a closed conversation cannot be replied to', 'c_supp',
   $q$select public.admin_support_reply('cccccccc-cccc-cccc-cccc-cccccccc0001','after close',null)::text$q$,
   'is closed: reopen it before replying');
 
-select public.c_expect_as('C3 compliance can reopen it (support.write allowed)', 'c_comp',
+select public.c_chat_expect('C3 compliance can reopen it (support.write allowed)', 'c_comp',
   $q$select public.admin_support_set_status('cccccccc-cccc-cccc-cccc-cccccccc0001','open',null)->>'status_after'$q$,
   'open');
 
@@ -337,11 +416,11 @@ select public.c_expect('C3 reopening is audited too (2 status changes, 2 actors)
   $q$select count(*)::text from public.security_audit_log
         where action = 'admin.support.status_changed' and actor_id is not null$q$, '2');
 
-select public.c_expect_error_as('C3 an unknown status is refused', 'c_supp',
+select public.c_chat_expect_error('C3 an unknown status is refused', 'c_supp',
   $q$select public.admin_support_set_status('cccccccc-cccc-cccc-cccc-cccccccc0001','pending',null)::text$q$,
   'unknown conversation status');
 
-select public.c_expect_as('C3 the status filter works (the conversation is listed as open)', 'c_supp',
+select public.c_chat_expect('C3 the status filter works (the conversation is listed as open)', 'c_supp',
   $q$select count(*)::text from public.admin_list_support_conversations('open')$q$, '1');
 
 -- ===========================================================================
@@ -714,22 +793,28 @@ select public.c_expect_error('C9 anon cannot read the alerts view',
 -- ===========================================================================
 \echo '=== C10. ACL surface and the "no money creation" probe'
 -- ===========================================================================
-select public.c_expect('C10 no new admin function is executable by anon or authenticated',
+select public.c_expect('C10 the non-chat admin functions stay executable by NOBODY client-side (service_role only)',
   $q$select count(*)::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public'
-          and p.proname in ('admin_list_support_conversations','admin_get_support_conversation',
-                            'admin_support_reply','admin_support_set_status',
-                            'admin_send_notification','admin_broadcast_notification',
+          and p.proname in ('admin_send_notification','admin_broadcast_notification',
                             'admin_create_announcement','admin_deactivate_announcement')
           and (has_function_privilege('anon', p.oid, 'EXECUTE')
-            or has_function_privilege('authenticated', p.oid, 'EXECUTE'))$q$, '0');
+            or has_function_privilege('authenticated', p.oid, 'EXECUTE')
+            or not has_function_privilege('service_role', p.oid, 'EXECUTE'))$q$, '0');
 
-select public.c_expect('C10 every new admin function is executable by service_role (the operator call path)',
+select public.c_expect('C10 the four support RPCs are authenticated-only (PUBLIC/anon/service_role revoked; assert_operator authorizes inside)',
   $q$select count(*)::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public'
           and p.proname in ('admin_list_support_conversations','admin_get_support_conversation',
-                            'admin_support_reply','admin_support_set_status',
-                            'admin_send_notification','admin_broadcast_notification',
+                            'admin_support_reply','admin_support_set_status')
+          and (not has_function_privilege('authenticated', p.oid, 'EXECUTE')
+            or has_function_privilege('anon', p.oid, 'EXECUTE')
+            or has_function_privilege('service_role', p.oid, 'EXECUTE'))$q$, '0');
+
+select public.c_expect('C10 the non-chat admin functions are executable by service_role (the operator call path)',
+  $q$select count(*)::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public'
+          and p.proname in ('admin_send_notification','admin_broadcast_notification',
                             'admin_create_announcement','admin_deactivate_announcement')
           and not has_function_privilege('service_role', p.oid, 'EXECUTE')$q$, '0');
 

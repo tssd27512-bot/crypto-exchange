@@ -227,9 +227,9 @@ select public.a_expect('A1 admin_users gained exactly the five documented column
           and column_name in ('operator_role','auth_user_id','is_active','display_name','updated_at')$q$,
   'auth_user_id,display_name,is_active,operator_role,updated_at');
 
-select public.a_expect('A1 the pre-existing admin row was NOT silently promoted (least privilege)',
+select public.a_expect('A1 the pre-existing admin row was NOT silently promoted and is deactivated by 20261005100210 (least privilege + fail-closed)',
   $q$select operator_role || '/' || is_active::text from public.admin_users where username='admin'$q$,
-  'readonly/true');
+  'readonly/false');
 
 select public.a_expect('A1 the chat-login columns the edge function needs are untouched',
   $q$select count(*)::text from information_schema.columns
@@ -239,16 +239,23 @@ select public.a_expect('A1 the chat-login columns the edge function needs are un
 select public.a_expect('A1 exactly one operator row per auth user is enforced (unique partial index)',
   $q$select count(*)::text from pg_indexes where schemaname='public' and indexname='admin_users_auth_user_id_key'$q$, '1');
 
-select public.a_expect('A1 no admin function is executable by anon or authenticated',
+-- Post-hardening (20261005100210): the four support RPCs are authenticated-only
+-- (assert_operator authorizes inside); every other admin function stays service_role-only.
+select public.a_expect('A1 no admin function is executable by anon; only the four support RPCs by authenticated',
   $q$select count(*)::text from pg_proc p join pg_namespace n on n.oid=p.pronamespace
         where n.nspname='public' and (p.proname like 'admin!_%' escape '!' or p.proname in
           ('assert_operator','resolve_operator','log_operator_action'))
-          and (has_function_privilege('anon', p.oid, 'EXECUTE') or has_function_privilege('authenticated', p.oid, 'EXECUTE'))$q$,
+          and (has_function_privilege('anon', p.oid, 'EXECUTE')
+            or (has_function_privilege('authenticated', p.oid, 'EXECUTE')
+              and p.proname not in ('admin_list_support_conversations','admin_get_support_conversation',
+                                    'admin_support_reply','admin_support_set_status')))$q$,
   '0');
 
-select public.a_expect('A1 every admin function is executable by service_role (the operator call path)',
+select public.a_expect('A1 every non-support admin function is executable by service_role (the operator call path)',
   $q$select count(*)::text from pg_proc p join pg_namespace n on n.oid=p.pronamespace
         where n.nspname='public' and (p.proname like 'admin!_%' escape '!')
+          and p.proname not in ('admin_list_support_conversations','admin_get_support_conversation',
+                                'admin_support_reply','admin_support_set_status')
           and not has_function_privilege('service_role', p.oid, 'EXECUTE')$q$, '0');
 
 -- 18 from stage 2 part 1 + 8 added by stage 2 part 2 (support/comms)
