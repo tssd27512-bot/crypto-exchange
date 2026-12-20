@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { User, Mail, Lock, ArrowRight, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import AuthLayout from '@/components/AuthLayout';
 import { useAuth } from '@/hooks/useAuth';
+import { backendConfigured } from '@/lib/api';
 
 export default function SignUp() {
   const [firstName, setFirstName] = useState('');
@@ -18,6 +19,10 @@ export default function SignUp() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!backendConfigured) {
+      setError('Authentication is not configured in this build.');
+      return;
+    }
     setError(null);
 
     if (password !== confirmPassword) {
@@ -181,7 +186,7 @@ export default function SignUp() {
           {/* Submit */}
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || !backendConfigured}
             className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white bg-gradient-to-r from-brand-600 to-brand-700 rounded-xl hover:from-brand-500 hover:to-brand-600 transition-all glow-purple mt-2 disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}

@@ -100,11 +100,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback(async (email: string, password: string) => {
+    if (!backendConfigured) {
+      return { error: 'Authentication is not configured in this build.' };
+    }
+    setUnavailable(null);
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     return { error: error ? friendlyAuthError(error.message) : null };
   }, []);
 
   const signUp = useCallback(async (email: string, password: string, meta: SignUpMeta) => {
+    if (!backendConfigured) {
+      return {
+        error: 'Authentication is not configured in this build.',
+        needsEmailConfirmation: false,
+      };
+    }
+    setUnavailable(null);
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
@@ -121,6 +132,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    if (!backendConfigured) {
+      setSession(null);
+      return;
+    }
     await supabase.auth.signOut();
   }, []);
 

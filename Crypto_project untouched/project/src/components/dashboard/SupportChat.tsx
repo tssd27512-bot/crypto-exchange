@@ -14,6 +14,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { MessageCircle, X, Send, User } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { backendConfigured } from '@/lib/api';
 
 interface ChatMessage {
   id: string;
@@ -42,7 +43,7 @@ export default function SupportChat() {
 
   // Load or create the signed-in user's conversation when chat opens.
   useEffect(() => {
-    if (!open || conversationId || !session) return;
+    if (!open || conversationId || !session || !backendConfigured) return;
 
     (async () => {
       setLoading(true);
@@ -77,7 +78,7 @@ export default function SupportChat() {
 
   // Subscribe to new messages via realtime (RLS-scoped to this owner).
   useEffect(() => {
-    if (!conversationId) return;
+    if (!conversationId || !backendConfigured) return;
 
     const channel = supabase
       .channel(`chat:${conversationId}`)
@@ -110,7 +111,7 @@ export default function SupportChat() {
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || !conversationId) return;
+    if (!input.trim() || !conversationId || !backendConfigured) return;
 
     const content = input.trim();
     setInput('');
@@ -212,12 +213,12 @@ export default function SupportChat() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Type a message..."
-                disabled={!conversationId}
+                disabled={!conversationId || !backendConfigured}
                 className="flex-1 bg-transparent text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none"
               />
               <button
                 type="submit"
-                disabled={!input.trim() || !conversationId}
+                disabled={!input.trim() || !conversationId || !backendConfigured}
                 className="p-1.5 text-brand-600 dark:text-brand-400 disabled:opacity-40 hover:text-brand-700 dark:hover:text-brand-300 transition-colors"
               >
                 <Send className="w-4 h-4" />
