@@ -61,8 +61,8 @@ describe('scanner self-check', () => {
   });
 
   it('rejects a bare specifier and an escaping path', () => {
-    const root = '/repo/project/server/market-data';
-    const file = '/repo/project/server/market-data/x.ts';
+    const root = resolve('/repo/project/server/market-data');
+    const file = resolve(root, 'x.ts');
     expect(allImportsStayInside(root, file, ['./ok'])).toBe(true);
     expect(allImportsStayInside(root, file, ['@supabase/supabase-js'])).toBe(false);
     expect(allImportsStayInside(root, file, ['../../src/lib/api'])).toBe(false);
