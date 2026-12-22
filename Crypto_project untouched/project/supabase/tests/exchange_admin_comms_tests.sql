@@ -800,7 +800,12 @@ select public.c_expect('C10 the non-chat admin functions stay executable by NOBO
                             'admin_create_announcement','admin_deactivate_announcement')
           and (has_function_privilege('anon', p.oid, 'EXECUTE')
             or has_function_privilege('authenticated', p.oid, 'EXECUTE')
-            or not has_function_privilege('service_role', p.oid, 'EXECUTE'))$q$, '0');
+            or not has_function_privilege('service_role', p.oid, 'EXECUTE')
+            or p.proacl is null
+            or exists (
+              select 1 from aclexplode(p.proacl) a
+               where a.grantee = 0 and a.privilege_type = 'EXECUTE'
+            ))$q$, '0');
 
 select public.c_expect('C10 the four support RPCs are authenticated-only (PUBLIC/anon/service_role revoked; assert_operator authorizes inside)',
   $q$select count(*)::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -809,7 +814,29 @@ select public.c_expect('C10 the four support RPCs are authenticated-only (PUBLIC
                             'admin_support_reply','admin_support_set_status')
           and (not has_function_privilege('authenticated', p.oid, 'EXECUTE')
             or has_function_privilege('anon', p.oid, 'EXECUTE')
-            or has_function_privilege('service_role', p.oid, 'EXECUTE'))$q$, '0');
+            or has_function_privilege('service_role', p.oid, 'EXECUTE')
+            or p.proacl is null
+            or exists (
+              select 1 from aclexplode(p.proacl) a
+               where a.grantee = 0 and a.privilege_type = 'EXECUTE'
+            ))$q$, '0');
+
+select public.c_expect('C10 A1 authenticated with auth.uid() NULL and forged GUC gets NULL from current_operator_id()',
+  $q$select case when set_config('gtvx.operator_id', (select id::text from public.c_op where username = 'c_supp'), true) is not null
+            then case when public.current_operator_id() is null
+                 then case when set_config('gtvx.operator_id', '', true) is not null then 'true' end
+                 else 'false' end end$q$, 'true', 'authenticated');
+
+select public.c_expect_error('C10 A1 authenticated with auth.uid() NULL and forged GUC cannot list support conversations',
+  $q$select case when set_config('gtvx.operator_id', (select id::text from public.c_op where username = 'c_supp'), true) is not null
+            then (select count(*)::text from public.admin_list_support_conversations()) end$q$,
+  'is not permitted to supply an operator id', 'authenticated');
+
+select public.c_expect('C10 A1 authenticated with auth.uid() NULL and malformed GUC gets NULL from current_operator_id()',
+  $q$select case when set_config('gtvx.operator_id', 'not-a-uuid', true) is not null
+            then case when public.current_operator_id() is null
+                 then case when set_config('gtvx.operator_id', '', true) is not null then 'true' end
+                 else 'false' end end$q$, 'true', 'authenticated');
 
 select public.c_expect('C10 the non-chat admin functions are executable by service_role (the operator call path)',
   $q$select count(*)::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace

@@ -1,6 +1,6 @@
 -- ============================================================================
--- exchange_admin_chat_hardening_tests.sql — migration 20261005100210
--- (admin-chat JWT hardening: Supabase Auth operator JWTs + customer-owned chat)
+-- exchange_admin_chat_hardening_tests.sql — migrations 20261005100210 & 20261005100220
+-- (admin-chat JWT hardening + Finding A1 operator identity resolution hardening)
 --
 -- Runs against a freshly migrated DISPOSABLE database (stub + all migrations,
 -- then this file). Never against production. It creates its own synthetic
@@ -150,6 +150,62 @@ begin
 end;
 $fn$;
 
+-- A1 helpers: exercise gtvx.operator_id when auth.uid() IS NULL under an explicit role
+-- (or the current superuser role when p_role is NULL). Always clears gtvx.operator_id.
+create or replace function public.h_expect_guc_no_jwt(p_label text, p_role text, p_guc text,
+  p_sql text, p_expected text)
+returns void language plpgsql as $fn$
+declare v_actual text;
+begin
+  begin
+    if p_role is not null then execute format('set local role %I', p_role); end if;
+    perform set_config('request.jwt.claims.sub', '', true);
+    perform set_config('gtvx.operator_id', coalesce(p_guc, ''), true);
+    execute p_sql into v_actual;
+    if v_actual is not distinct from p_expected then
+      raise notice 'PASS  % = %', p_label, coalesce(v_actual, 'NULL');
+      insert into public.h_res(label, ok) values (p_label, true);
+    else
+      raise notice 'FAIL  % expected [%] got [%]', p_label, p_expected, coalesce(v_actual, 'NULL');
+      insert into public.h_res(label, ok) values (p_label, false);
+    end if;
+  exception when others then
+    raise notice 'FAIL  % raised % (%)', p_label, sqlerrm, sqlstate;
+    insert into public.h_res(label, ok) values (p_label, false);
+  end;
+  execute 'reset role';
+  perform set_config('request.jwt.claims.sub', '', true);
+  perform set_config('gtvx.operator_id', '', true);
+end;
+$fn$;
+
+create or replace function public.h_expect_error_guc_no_jwt(p_label text, p_role text, p_guc text,
+  p_sql text, p_fragment text)
+returns void language plpgsql as $fn$
+declare v_actual text;
+begin
+  begin
+    if p_role is not null then execute format('set local role %I', p_role); end if;
+    perform set_config('request.jwt.claims.sub', '', true);
+    perform set_config('gtvx.operator_id', coalesce(p_guc, ''), true);
+    execute p_sql into v_actual;
+    raise notice 'FAIL  % was ALLOWED (returned %)', p_label, coalesce(v_actual, 'NULL');
+    insert into public.h_res(label, ok) values (p_label || ' (was allowed)', false);
+  exception when others then
+    if p_fragment is null or p_fragment = '' or sqlerrm ilike '%' || p_fragment || '%' then
+      raise notice 'PASS  % blocked [%] %', p_label, sqlstate, sqlerrm;
+      insert into public.h_res(label, ok) values (p_label, true);
+    else
+      raise notice 'FAIL  % blocked by the WRONG error [%] % (wanted %)', p_label, sqlstate, sqlerrm, p_fragment;
+      insert into public.h_res(label, ok) values (p_label || ' (wrong error)', false);
+    end if;
+  end;
+  execute 'reset role';
+  perform set_config('request.jwt.claims.sub', '', true);
+  perform set_config('gtvx.operator_id', '', true);
+end;
+$fn$;
+
 drop table if exists public.h_settings_snapshot;
 create table public.h_settings_snapshot as
 select mode, paper_trading_enabled, live_trading_enabled, deposits_enabled, withdrawals_enabled,
@@ -208,7 +264,13 @@ select public.h_expect('K1 PUBLIC has no EXECUTE on any of the six chat RPCs',
       ('public.admin_get_support_conversation(uuid,uuid)'),
       ('public.admin_support_reply(uuid,text,uuid)'),
       ('public.admin_support_set_status(uuid,text,uuid)')) v(sig)
-     where has_function_privilege('public', sig, 'EXECUTE')$q$, '0');
+     left join pg_catalog.pg_proc p on p.oid = to_regprocedure(v.sig)
+     where p.oid is null
+        or p.proacl is null
+        or exists (
+          select 1 from aclexplode(p.proacl) a
+           where a.grantee = 0 and a.privilege_type = 'EXECUTE'
+        )$q$, '0');
 
 select public.h_expect_error('K1 anon cannot read chat_conversations at all',
   $q$select count(*)::text from public.chat_conversations$q$,
@@ -340,6 +402,90 @@ select public.h_expect_error('K3 a JWT operator cannot act as a DIFFERENT operat
   $q$select count(*)::text from public.admin_list_support_conversations(null, 50, 0, (select id from public.h_op where username = 'h_super'))$q$,
   'may only act as themselves', 'authenticated', 'eeeeeeee-eeee-eeee-eeee-eeeeeeeea001');
 
+-- A1: operator identity spoofing with auth.uid() IS NULL and malformed UUID handling
+select public.h_expect_error_guc_no_jwt('K3 A1 authenticated with auth.uid() NULL cannot spoof operator via gtvx.operator_id',
+  'authenticated', (select id::text from public.h_op where username = 'h_supp'),
+  $q$select count(*)::text from public.admin_list_support_conversations()$q$,
+  'is not permitted to supply an operator id');
+
+select public.h_expect_guc_no_jwt('K3 A1 current_operator_id() returns NULL for authenticated with auth.uid() NULL and forged GUC',
+  'authenticated', (select id::text from public.h_op where username = 'h_supp'),
+  $q$select coalesce(public.current_operator_id()::text, 'NULL')$q$, 'NULL');
+
+select public.h_expect_guc_no_jwt('K3 A1 current_operator_role() returns NULL for authenticated with auth.uid() NULL and forged GUC',
+  'authenticated', (select id::text from public.h_op where username = 'h_supp'),
+  $q$select coalesce(public.current_operator_role(), 'NULL')$q$, 'NULL');
+
+select public.h_expect_guc_no_jwt('K3 A1 operator_can_do() returns false for authenticated with auth.uid() NULL and forged GUC',
+  'authenticated', (select id::text from public.h_op where username = 'h_supp'),
+  $q$select public.operator_can_do('support.read')::text$q$, 'false');
+
+select public.h_expect_error_guc_no_jwt('K3 A1 authenticated with auth.uid() NULL cannot spoof operator via p_operator_id',
+  'authenticated', '',
+  $q$select count(*)::text from public.admin_list_support_conversations(null, 50, 0, (select id from public.h_op where username = 'h_supp'))$q$,
+  'is not permitted to supply an operator id');
+
+select public.h_expect_error_guc('K3 A1 signed-in support operator ignores forged superadmin gtvx.operator_id',
+  (select id from public.h_op where username = 'h_super'),
+  'eeeeeeee-eeee-eeee-eeee-eeeeeeeea001',
+  $q$select public.admin_support_reply((select id from public.h_ids where name = 'conv_a'), 'blocked?', (select id from public.h_op where username = 'h_super'))::text$q$,
+  'may only act as themselves');
+
+select public.h_expect('K3 A1 signed-in support operator current_operator_id() ignores forged superadmin gtvx.operator_id',
+  $q$select case when set_config('gtvx.operator_id', (select id::text from public.h_op where username = 'h_super'), true) is not null
+            then case when public.current_operator_id() = (select id from public.h_op where username = 'h_supp')
+                 then case when set_config('gtvx.operator_id', '', true) is not null then 'match' end
+                 else coalesce(public.current_operator_id()::text, 'NULL') end end$q$,
+  'match',
+  'authenticated', 'eeeeeeee-eeee-eeee-eeee-eeeeeeeea001');
+
+select public.h_expect_guc_no_jwt('K3 A1 authenticated with auth.uid() NULL + malformed GUC returns NULL (no 22P02)',
+  'authenticated', 'not-a-uuid',
+  $q$select coalesce(public.current_operator_id()::text, 'NULL')$q$, 'NULL');
+
+select public.h_expect_error_guc_no_jwt('K3 A1 authenticated with auth.uid() NULL + malformed GUC is refused as untrusted (no 22P02)',
+  'authenticated', 'not-a-uuid',
+  $q$select count(*)::text from public.admin_list_support_conversations()$q$,
+  'is not permitted to supply an operator id');
+
+select public.h_expect_error('K3 A1 anon cannot call current_operator_id()',
+  $q$select public.current_operator_id()::text$q$,
+  'permission denied for function', 'anon');
+
+select public.h_expect_guc_no_jwt('K3 A1 service_role with auth.uid() NULL + valid GUC resolves in resolve_operator()',
+  'service_role', (select id::text from public.h_op where username = 'h_supp'),
+  $q$select (public.resolve_operator()).id::text$q$,
+  (select id::text from public.h_op where username = 'h_supp'));
+
+select public.h_expect_guc_no_jwt('K3 A1 service_role with auth.uid() NULL + valid GUC resolves in current_operator_id()',
+  'service_role', (select id::text from public.h_op where username = 'h_supp'),
+  $q$select coalesce(public.current_operator_id()::text, 'NULL')$q$,
+  (select id::text from public.h_op where username = 'h_supp'));
+
+select public.h_expect_guc_no_jwt('K3 A1 service_role with auth.uid() NULL + explicit p_operator_id resolves',
+  'service_role', '',
+  $q$select (public.resolve_operator((select id from public.h_op where username = 'h_super'))).id::text$q$,
+  (select id::text from public.h_op where username = 'h_super'));
+
+select public.h_expect_guc_no_jwt('K3 A1 service_role with auth.uid() NULL + malformed GUC returns NULL from current_operator_id()',
+  'service_role', 'not-a-uuid',
+  $q$select coalesce(public.current_operator_id()::text, 'NULL')$q$, 'NULL');
+
+select public.h_expect_error_guc_no_jwt('K3 A1 service_role with auth.uid() NULL + malformed GUC fails closed in resolve_operator()',
+  'service_role', 'not-a-uuid',
+  $q$select (public.resolve_operator()).id::text$q$,
+  'malformed gtvx.operator_id');
+
+select public.h_expect_guc_no_jwt('K3 A1 superuser with auth.uid() NULL + valid GUC resolves in resolve_operator()',
+  null, (select id::text from public.h_op where username = 'h_supp'),
+  $q$select (public.resolve_operator()).id::text$q$,
+  (select id::text from public.h_op where username = 'h_supp'));
+
+select public.h_expect_error_guc_no_jwt('K3 A1 superuser with auth.uid() NULL + malformed GUC fails closed in resolve_operator()',
+  null, 'not-a-uuid',
+  $q$select (public.resolve_operator()).id::text$q$,
+  'malformed gtvx.operator_id');
+
 select public.h_run_as('K3 support operator replies as agent via RPC', 'authenticated',
   'eeeeeeee-eeee-eeee-eeee-eeeeeeeea001',
   $q$select public.admin_support_reply((select id from public.h_ids where name = 'conv_a'), 'Hello, we are looking into this now.')$q$);
@@ -379,10 +525,33 @@ select public.h_expect('K4 every chat RPC is EXECUTE-granted ONLY to authenticat
       ('public.admin_get_support_conversation(uuid,uuid)'),
       ('public.admin_support_reply(uuid,text,uuid)'),
       ('public.admin_support_set_status(uuid,text,uuid)')) v(sig)
-     where not (has_function_privilege('authenticated', sig, 'EXECUTE')
-            and not has_function_privilege('service_role', sig, 'EXECUTE')
-            and not has_function_privilege('anon', sig, 'EXECUTE')
-            and not has_function_privilege('public', sig, 'EXECUTE'))$q$, '0');
+     left join pg_catalog.pg_proc p on p.oid = to_regprocedure(v.sig)
+     where p.oid is null
+        or not (has_function_privilege('authenticated', p.oid, 'EXECUTE')
+            and not has_function_privilege('service_role', p.oid, 'EXECUTE')
+            and not has_function_privilege('anon', p.oid, 'EXECUTE')
+            and p.proacl is not null
+            and not exists (
+              select 1 from aclexplode(p.proacl) a
+               where a.grantee = 0 and a.privilege_type = 'EXECUTE'
+            ))$q$, '0');
+
+select public.h_expect('K4 resolve_operator/assert_operator are service_role-only; identity helpers exclude PUBLIC and anon',
+  $q$select count(*)::text from (values
+      ('public.resolve_operator(uuid)',    false, true),
+      ('public.assert_operator(text,uuid)', false, true),
+      ('public.current_operator_id()',      true,  true),
+      ('public.current_operator_role()',    true,  true)) v(sig, allow_auth, allow_sr)
+     left join pg_catalog.pg_proc p on p.oid = to_regprocedure(v.sig)
+     where p.oid is null
+        or p.proacl is null
+        or exists (
+          select 1 from aclexplode(p.proacl) a
+           where a.grantee = 0 and a.privilege_type = 'EXECUTE'
+        )
+        or has_function_privilege('anon', p.oid, 'EXECUTE')
+        or (has_function_privilege('authenticated', p.oid, 'EXECUTE') is distinct from v.allow_auth)
+        or (has_function_privilege('service_role', p.oid, 'EXECUTE') is distinct from v.allow_sr)$q$, '0');
 
 select public.h_expect('K4 every SECURITY DEFINER function in scope pins search_path = public, pg_temp',
   $q$select count(*)::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace

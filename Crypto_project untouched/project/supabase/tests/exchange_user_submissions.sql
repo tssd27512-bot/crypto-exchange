@@ -804,10 +804,18 @@ select public.u_expect('U10 the ONLY client-executable money functions are the t
           )
           and has_function_privilege('authenticated', p.oid, 'EXECUTE')$q$,
   'cancel_order,place_order');
-select public.u_expect('U10 ... no admin_* function is executable by authenticated',
-  $q$select count(*)::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+-- Post-hardening (20261005100210): only the four approved support RPCs (exact
+-- signatures, authorized internally via assert_operator) are executable by
+-- authenticated; every other admin_* function or overload stays denied.
+select public.u_expect('U10 ... only the four approved support admin_* RPCs are executable by authenticated',
+  $q$select coalesce(string_agg(
+              p.proname || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')',
+              ',' order by p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid)
+            ), 'none')
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname like 'admin!_%' escape '!'
-          and has_function_privilege('authenticated', p.oid, 'EXECUTE')$q$, '0');
+          and has_function_privilege('authenticated', p.oid, 'EXECUTE')$q$,
+  'admin_get_support_conversation(p_conversation_id uuid, p_operator_id uuid),admin_list_support_conversations(p_status text, p_limit integer, p_offset integer, p_operator_id uuid),admin_support_reply(p_conversation_id uuid, p_content text, p_operator_id uuid),admin_support_set_status(p_conversation_id uuid, p_status text, p_operator_id uuid)');
 select public.u_expect('U10 the three client wrappers are the ONLY new authenticated grants (exactly three, and nothing else moved)',
   $q$select count(*)::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public'

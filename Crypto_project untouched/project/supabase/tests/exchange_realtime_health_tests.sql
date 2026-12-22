@@ -252,13 +252,30 @@ select public.h_expect('H1 the security audit trail is NOT published (operator-o
         and tablename in ('security_audit_log','kyc_submissions','admin_users','operator_permissions',
                           'kyc_status','account_restrictions','risk_flags','system_health')$q$, '0');
 
-select public.h_expect('H1 each member table carries its channel-semantics comment',
+-- Post-hardening (20261005100210): the six non-chat publication members keep
+-- their "Realtime channel \"<table>\"" comments from 20261005100170; the two
+-- chat tables carry updated ownership, visibility, write-path, and Realtime
+-- delivery comments (without the obsolete world-readable caveat).
+select public.h_expect('H1 each member table carries its current Realtime/access-semantics comment',
   $q$select count(*)::text from pg_class c
         join pg_namespace n on n.oid = c.relnamespace
        where n.nspname = 'public'
-         and c.relname in ('orders','trades','balances','deposits','withdrawal_requests',
-                           'notifications','chat_conversations','chat_messages')
-         and coalesce(obj_description(c.oid, 'pg_class'), '') like '%Realtime channel%'$q$, '8');
+         and case c.relname
+               when 'chat_conversations' then
+                 coalesce(obj_description(c.oid, 'pg_class'), '') like '%user_id = auth.uid()%'
+                 and coalesce(obj_description(c.oid, 'pg_class'), '') like '%Realtime delivery follows the SELECT policies%'
+                 and coalesce(obj_description(c.oid, 'pg_class'), '') like '%Legacy NULL-user_id rows are operator-only%'
+                 and coalesce(obj_description(c.oid, 'pg_class'), '') not like '%world-readable%'
+               when 'chat_messages' then
+                 coalesce(obj_description(c.oid, 'pg_class'), '') like '%Visible only to the conversation owner and support.read operators%'
+                 and coalesce(obj_description(c.oid, 'pg_class'), '') like '%sender is forced by the writing RPC%'
+                 and coalesce(obj_description(c.oid, 'pg_class'), '') like '%no direct client INSERT path%'
+                 and coalesce(obj_description(c.oid, 'pg_class'), '') not like '%world-readable%'
+                 and coalesce(obj_description(c.oid, 'pg_class'), '') not like '%unchanged%'
+               else
+                 c.relname in ('orders','trades','balances','deposits','withdrawal_requests','notifications')
+                 and coalesce(obj_description(c.oid, 'pg_class'), '') like '%Realtime channel "' || c.relname || '"%'
+             end$q$, '8');
 
 select public.h_expect('H1 the comment on withdrawal_requests names the real table (there is no public.withdrawals)',
   $q$select (to_regclass('public.withdrawals') is null)::text$q$, 'true');
