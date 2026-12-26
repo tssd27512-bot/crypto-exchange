@@ -18,18 +18,24 @@ import {
   Search, Clock, CheckCircle2, KeyRound, ArrowLeft, RefreshCw, ShieldAlert,
 } from 'lucide-react';
 import { Link, Navigate } from 'react-router-dom';
-import { supabase } from '@/lib/supabase';
+import { supabase, supabaseBackendError } from '@/lib/supabase';
+import { backendConfigured } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { useOperator } from '@/hooks/useOperator';
+import {
+  applyConversationRealtimeEvent,
+  createChannelReconnectTracker,
+  createConversationSyncController,
+  mergeRealtimeMessage,
+  reconcileOptimisticReply,
+  shouldApplyThreadUpdate,
+  type AdminChatMessage,
+  type AdminConversation,
+  type RealtimeChannelState,
+} from '@/lib/adminChatLogic';
 
-interface Conversation {
-  id: string;
-  visitor_id: string;
-  visitor_name: string | null;
-  status: string;
-  created_at: string;
-  updated_at: string;
-}
+type Conversation = AdminConversation;
+type ChatMessage = AdminChatMessage;
 
 /** Shape returned by admin_list_support_conversations. */
 interface ConversationListRow {
@@ -41,14 +47,6 @@ interface ConversationListRow {
   updated_at: string;
   message_count: number;
   last_message_at: string | null;
-}
-
-interface ChatMessage {
-  id: string;
-  conversation_id: string;
-  sender: 'visitor' | 'agent';
-  content: string;
-  created_at: string;
 }
 
 type ThreadPayload = {
@@ -156,108 +154,273 @@ function AdminDashboard({ role, canWrite, onLogout }: { role: string | null; can
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [replyText, setReplyText] = useState('');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [realtimeStatus, setRealtimeStatus] = useState<RealtimeChannelState>(
+    backendConfigured ? 'connecting' : 'unavailable',
+  );
+  const [threadRealtimeStatus, setThreadRealtimeStatus] = useState<RealtimeChannelState>(
+    backendConfigured ? 'connecting' : 'unavailable',
+  );
   const [search, setSearch] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(true);
+  const selectedIdRef = useRef<string | null>(selectedId);
+  selectedIdRef.current = selectedId;
+  const realtimeStatusRef = useRef<RealtimeChannelState>(realtimeStatus);
+  realtimeStatusRef.current = realtimeStatus;
+  const threadRealtimeStatusRef = useRef<RealtimeChannelState>(threadRealtimeStatus);
+  threadRealtimeStatusRef.current = threadRealtimeStatus;
+  const fetchMessagesSeqRef = useRef(0);
+  const errorSourceRef = useRef<'list' | 'thread' | null>(null);
+  const syncControllerRef = useRef<ReturnType<typeof createConversationSyncController> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
 
   // List conversations via the audited operator RPC (support.read).
+  // Invoked once on mount, on manual refresh, and once on Realtime reconnect —
+  // never on a periodic timer.
   const fetchConversations = useCallback(async () => {
-    const { data, error } = await supabase.rpc('admin_list_support_conversations', {
-      p_status: null,
-      p_limit: 200,
-      p_offset: 0,
-    });
-    if (error) {
-      setActionError(describeRpcError(error.message));
-    } else {
-      const rows = (data ?? []) as ConversationListRow[];
-      setConversations(
-        rows.map((r) => ({
-          id: r.conversation_id,
-          visitor_id: r.visitor_id,
-          visitor_name: r.visitor_name,
-          status: r.status,
-          created_at: r.created_at,
-          updated_at: r.updated_at,
-        })),
-      );
+    if (!backendConfigured) {
+      if (mountedRef.current) {
+        errorSourceRef.current = 'list';
+        setActionError(
+          supabaseBackendError ?? 'The exchange backend is not configured in this build.',
+        );
+        setLoading(false);
+        setRefreshing(false);
+      }
+      return;
     }
-    setLoading(false);
+    if (mountedRef.current) setRefreshing(true);
+    try {
+      const { data, error } = await supabase.rpc('admin_list_support_conversations', {
+        p_status: null,
+        p_limit: 200,
+        p_offset: 0,
+      });
+      if (!mountedRef.current) return;
+      if (error) {
+        errorSourceRef.current = 'list';
+        setActionError(describeRpcError(error.message));
+      } else {
+        if (errorSourceRef.current === 'list') {
+          errorSourceRef.current = null;
+          setActionError(null);
+        }
+        const rows = (data ?? []) as ConversationListRow[];
+        setConversations(
+          rows.map((r) => ({
+            id: r.conversation_id,
+            visitor_id: r.visitor_id,
+            visitor_name: r.visitor_name,
+            status: r.status,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+          })),
+        );
+      }
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      errorSourceRef.current = 'list';
+      setActionError(
+        err instanceof Error ? describeRpcError(err.message) : 'Could not load conversations.',
+      );
+    } finally {
+      if (mountedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
   }, []);
 
   // Load one thread via the audited operator RPC (support.read).
+  // Captures the target conversation id and sequence number so slower
+  // responses from a previously selected thread cannot overwrite the active one.
   const fetchMessages = useCallback(async (convId: string) => {
-    const { data, error } = await supabase.rpc('admin_get_support_conversation', {
-      p_conversation_id: convId,
-    });
-    if (error) {
-      setActionError(describeRpcError(error.message));
+    if (!backendConfigured) {
+      if (shouldApplyThreadUpdate(convId, selectedIdRef.current, mountedRef.current)) {
+        errorSourceRef.current = 'thread';
+        setActionError(
+          supabaseBackendError ?? 'The exchange backend is not configured in this build.',
+        );
+      }
       return;
     }
-    const thread = data as ThreadPayload;
-    setMessages(
-      (thread.messages ?? []).map((m) => ({
-        id: m.message_id,
-        conversation_id: thread.conversation_id,
-        sender: m.sender,
-        content: m.content,
-        created_at: m.created_at,
-      })),
-    );
+    const requestSeq = ++fetchMessagesSeqRef.current;
+    try {
+      const { data, error } = await supabase.rpc('admin_get_support_conversation', {
+        p_conversation_id: convId,
+      });
+      if (
+        !shouldApplyThreadUpdate(convId, selectedIdRef.current, mountedRef.current) ||
+        requestSeq !== fetchMessagesSeqRef.current
+      ) {
+        return;
+      }
+      if (error) {
+        errorSourceRef.current = 'thread';
+        setActionError(describeRpcError(error.message));
+        return;
+      }
+      const thread = data as ThreadPayload;
+      setMessages(
+        (thread.messages ?? []).map((m) => ({
+          id: m.message_id,
+          conversation_id: thread.conversation_id,
+          sender: m.sender,
+          content: m.content,
+          created_at: m.created_at,
+        })),
+      );
+    } catch (err: unknown) {
+      if (
+        !shouldApplyThreadUpdate(convId, selectedIdRef.current, mountedRef.current) ||
+        requestSeq !== fetchMessagesSeqRef.current
+      ) {
+        return;
+      }
+      errorSourceRef.current = 'thread';
+      setActionError(
+        err instanceof Error ? describeRpcError(err.message) : 'Could not load messages.',
+      );
+    }
   }, []);
 
-  useEffect(() => {
-    void fetchConversations();
+  const refreshConversations = useCallback(() => {
+    const controller = syncControllerRef.current;
+    if (controller) {
+      void controller.refresh();
+    } else {
+      void fetchConversations();
+    }
   }, [fetchConversations]);
 
-  // Poll conversations every 5 seconds for new ones
+  // Initial load + RLS-scoped Realtime subscription for chat_conversations.
+  // Live inserts/updates/deletes update local state directly with zero extra
+  // audited list RPC calls; reconnecting after an error triggers one catch-up fetch.
   useEffect(() => {
-    const interval = setInterval(() => void fetchConversations(), 5000);
-    return () => clearInterval(interval);
+    const controller = createConversationSyncController({
+      fetchList: fetchConversations,
+      onStatusChange: (next) => {
+        if (mountedRef.current) setRealtimeStatus(next);
+      },
+    });
+    syncControllerRef.current = controller;
+    void controller.start();
+
+    if (!backendConfigured) {
+      setRealtimeStatus('unavailable');
+      return () => {
+        controller.stop();
+        syncControllerRef.current = null;
+      };
+    }
+
+    const channel = supabase
+      .channel('admin:conversations')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'chat_conversations',
+        },
+        (payload) => {
+          if (!mountedRef.current) return;
+          setConversations((prev) =>
+            applyConversationRealtimeEvent(prev, {
+              eventType: payload.eventType,
+              new: payload.new as Partial<Conversation> | null,
+              old: payload.old as Partial<Conversation> | null,
+            }),
+          );
+        },
+      )
+      .subscribe((status) => {
+        controller.handleChannelStatus(status);
+      });
+
+    return () => {
+      controller.stop();
+      syncControllerRef.current = null;
+      void supabase.removeChannel(channel);
+    };
   }, [fetchConversations]);
 
   useEffect(() => {
+    setMessages([]);
+    if (errorSourceRef.current === 'thread') {
+      errorSourceRef.current = null;
+      setActionError(null);
+    }
     if (selectedId) {
       void fetchMessages(selectedId);
-    } else {
-      setMessages([]);
     }
   }, [selectedId, fetchMessages]);
 
   // Realtime: delivery follows the chat SELECT RLS policies, so an operator
   // only receives payloads for conversations they may read.
   useEffect(() => {
-    if (!selectedId) return;
+    if (!selectedId) {
+      setThreadRealtimeStatus(backendConfigured ? 'connecting' : 'unavailable');
+      return;
+    }
+    if (!backendConfigured) {
+      setThreadRealtimeStatus('unavailable');
+      return;
+    }
+
+    const threadId = selectedId;
+    const tracker = createChannelReconnectTracker({
+      onReconnect: () => {
+        if (shouldApplyThreadUpdate(threadId, selectedIdRef.current, mountedRef.current)) {
+          void fetchMessages(threadId);
+        }
+      },
+      onStatusChange: (next) => {
+        if (shouldApplyThreadUpdate(threadId, selectedIdRef.current, mountedRef.current)) {
+          setThreadRealtimeStatus(next);
+        }
+      },
+    });
 
     const channel = supabase
-      .channel(`admin:${selectedId}`)
+      .channel(`admin:${threadId}`)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
           table: 'chat_messages',
-          filter: `conversation_id=eq.${selectedId}`,
+          filter: `conversation_id=eq.${threadId}`,
         },
         (payload) => {
-          const newMsg = payload.new as ChatMessage;
-          setMessages((prev) => {
-            if (prev.some((m) => m.id === newMsg.id)) return prev;
-            return [...prev, newMsg];
-          });
+          if (!shouldApplyThreadUpdate(threadId, selectedIdRef.current, mountedRef.current)) {
+            return;
+          }
+          setMessages((prev) => mergeRealtimeMessage(prev, threadId, payload.new));
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        tracker.handleStatus(status);
+      });
 
     return () => {
+      tracker.stop();
       void supabase.removeChannel(channel);
     };
-  }, [selectedId]);
+  }, [selectedId, fetchMessages]);
 
   useEffect(() => {
     scrollToBottom();
@@ -266,49 +429,134 @@ function AdminDashboard({ role, canWrite, onLogout }: { role: string | null; can
   const handleReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!replyText.trim() || !selectedId) return;
+    if (!backendConfigured) {
+      errorSourceRef.current = 'thread';
+      setActionError(
+        supabaseBackendError ?? 'The exchange backend is not configured in this build.',
+      );
+      return;
+    }
 
+    const targetConvId = selectedId;
     const content = replyText.trim();
     setReplyText('');
-    setActionError(null);
+    if (errorSourceRef.current === 'thread') {
+      errorSourceRef.current = null;
+      setActionError(null);
+    }
 
-    // Optimistic
+    // Optimistic message scoped to the thread where the operator clicked Send.
     const tempId = `temp_${Date.now()}`;
     setMessages((prev) => [
       ...prev,
       {
         id: tempId,
-        conversation_id: selectedId,
+        conversation_id: targetConvId,
         sender: 'agent',
         content,
         created_at: new Date().toISOString(),
       },
     ]);
 
-    // support.write is enforced inside the RPC; canWrite only gates the UI.
-    const { error } = await supabase.rpc('admin_support_reply', {
-      p_conversation_id: selectedId,
-      p_content: content,
-    });
-    if (error) {
-      setActionError(describeRpcError(error.message));
-      void fetchMessages(selectedId);
-    }
+    try {
+      // support.write is enforced inside the RPC; canWrite only gates the UI.
+      // Never cancel/discard the RPC if the operator switches threads: the
+      // reply and its audit row must finish on the server.
+      const { data: msgId, error } = await supabase.rpc('admin_support_reply', {
+        p_conversation_id: targetConvId,
+        p_content: content,
+      });
+      if (!mountedRef.current) return;
 
-    void fetchConversations();
+      const stillViewingTarget = shouldApplyThreadUpdate(
+        targetConvId,
+        selectedIdRef.current,
+        mountedRef.current,
+      );
+      if (error) {
+        if (stillViewingTarget) {
+          errorSourceRef.current = 'thread';
+          setActionError(describeRpcError(error.message));
+          void fetchMessages(targetConvId);
+        }
+        return;
+      }
+
+      if (stillViewingTarget) {
+        setMessages((prev) =>
+          reconcileOptimisticReply(
+            prev,
+            tempId,
+            typeof msgId === 'string' && msgId ? msgId : null,
+            targetConvId,
+            selectedIdRef.current,
+          ),
+        );
+        // Realtime updates chat_conversations/chat_messages when live; only fall
+        // back to RPC refreshes when Realtime is unavailable.
+        if (threadRealtimeStatusRef.current !== 'live') {
+          void fetchMessages(targetConvId);
+        }
+      }
+      if (realtimeStatusRef.current !== 'live') {
+        refreshConversations();
+      }
+    } catch (err: unknown) {
+      if (shouldApplyThreadUpdate(targetConvId, selectedIdRef.current, mountedRef.current)) {
+        errorSourceRef.current = 'thread';
+        setActionError(
+          err instanceof Error ? describeRpcError(err.message) : 'Reply could not be sent.',
+        );
+        void fetchMessages(targetConvId);
+      }
+    }
   };
 
   const handleCloseConversation = async () => {
     if (!selectedId) return;
-    setActionError(null);
-    const { error } = await supabase.rpc('admin_support_set_status', {
-      p_conversation_id: selectedId,
-      p_status: 'closed',
-    });
-    if (error) {
-      setActionError(describeRpcError(error.message));
+    if (!backendConfigured) {
+      errorSourceRef.current = 'thread';
+      setActionError(
+        supabaseBackendError ?? 'The exchange backend is not configured in this build.',
+      );
+      return;
     }
-    void fetchConversations();
-    void fetchMessages(selectedId);
+    const targetConvId = selectedId;
+    if (errorSourceRef.current === 'thread') {
+      errorSourceRef.current = null;
+      setActionError(null);
+    }
+    try {
+      const { error } = await supabase.rpc('admin_support_set_status', {
+        p_conversation_id: targetConvId,
+        p_status: 'closed',
+      });
+      if (!mountedRef.current) return;
+      if (error) {
+        if (shouldApplyThreadUpdate(targetConvId, selectedIdRef.current, mountedRef.current)) {
+          errorSourceRef.current = 'thread';
+          setActionError(describeRpcError(error.message));
+        }
+        return;
+      }
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? { ...c, status: 'closed', updated_at: new Date().toISOString() }
+            : c,
+        ),
+      );
+      if (realtimeStatusRef.current !== 'live') {
+        refreshConversations();
+      }
+    } catch (err: unknown) {
+      if (shouldApplyThreadUpdate(targetConvId, selectedIdRef.current, mountedRef.current)) {
+        errorSourceRef.current = 'thread';
+        setActionError(
+          err instanceof Error ? describeRpcError(err.message) : 'Could not close conversation.',
+        );
+      }
+    }
   };
 
   const filteredConversations = conversations.filter(
@@ -333,6 +581,15 @@ function AdminDashboard({ role, canWrite, onLogout }: { role: string | null; can
             </div>
             <div className="flex items-center gap-1">
               <button
+                onClick={refreshConversations}
+                disabled={refreshing || !backendConfigured}
+                className="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5 hover:text-brand-600 dark:hover:text-brand-400 transition-colors disabled:opacity-40"
+                title="Refresh conversations"
+                aria-label="Refresh conversations"
+              >
+                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+              </button>
+              <button
                 onClick={() => setShowSettings(true)}
                 className="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5 hover:text-brand-600 dark:hover:text-brand-400 transition-colors"
                 title="Change my password"
@@ -351,6 +608,7 @@ function AdminDashboard({ role, canWrite, onLogout }: { role: string | null; can
           <p className="text-[11px] text-gray-400 dark:text-gray-500 mb-2">
             Operator role: <span className="font-medium">{role ?? '—'}</span>
             {canWrite ? '' : ' · read-only (support.read only)'}
+            {realtimeStatus === 'unavailable' ? ' · manual refresh' : ''}
           </p>
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
@@ -423,11 +681,16 @@ function AdminDashboard({ role, canWrite, onLogout }: { role: string | null; can
               </div>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => void fetchConversations()}
-                  className="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors"
+                  onClick={() => {
+                    refreshConversations();
+                    if (selectedId) void fetchMessages(selectedId);
+                  }}
+                  disabled={refreshing || !backendConfigured}
+                  className="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors disabled:opacity-40"
                   title="Refresh"
+                  aria-label="Refresh conversation"
                 >
-                  <RefreshCw className="w-4 h-4" />
+                  <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
                 </button>
                 {canWrite && selectedConversation?.status === 'open' && (
                   <button
@@ -531,6 +794,16 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -542,6 +815,12 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
     }
     if (newPassword.length < 6) {
       setError('Password must be at least 6 characters');
+      return;
+    }
+    if (!backendConfigured) {
+      setError(
+        supabaseBackendError ?? 'Authentication is not configured in this build.',
+      );
       return;
     }
     if (!user?.email) {
@@ -570,7 +849,11 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      setTimeout(() => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
         onClose();
         setSuccess(false);
       }, 2000);

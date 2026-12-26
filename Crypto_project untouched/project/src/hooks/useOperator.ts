@@ -9,7 +9,8 @@
  * server-side, so this check can never be a privilege boundary by itself.
  */
 import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, supabaseBackendError } from '@/lib/supabase';
+import { backendConfigured } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { canSupportWrite } from '@/lib/operatorLogic';
 
@@ -27,6 +28,15 @@ export function useOperator(): OperatorState {
   useEffect(() => {
     if (loading) {
       setState({ phase: 'loading' });
+      return;
+    }
+    if (!backendConfigured) {
+      setState({
+        phase: 'unavailable',
+        message:
+          supabaseBackendError ??
+          'Operator verification is unavailable because the backend is not configured.',
+      });
       return;
     }
     if (unavailable) {

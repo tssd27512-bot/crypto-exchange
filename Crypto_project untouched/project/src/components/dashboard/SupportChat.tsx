@@ -41,39 +41,61 @@ export default function SupportChat() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
 
+  // Clear local chat state when the session ends so nothing lingers across accounts.
+  useEffect(() => {
+    if (!session) {
+      setConversationId(null);
+      setMessages([]);
+      setInput('');
+      setError(null);
+      setOpen(false);
+    }
+  }, [session]);
+
   // Load or create the signed-in user's conversation when chat opens.
   useEffect(() => {
     if (!open || conversationId || !session || !backendConfigured) return;
 
+    let cancelled = false;
     (async () => {
       setLoading(true);
       setError(null);
-      const { data, error: startError } = await supabase.rpc('start_support_conversation');
-      if (startError || !data) {
-        setError(
-          startError
-            ? 'Support chat is not available yet. Please try again later.'
-            : 'Support chat could not be started.',
-        );
-        setLoading(false);
-        return;
-      }
-      const result = data as StartResult;
-      const convId = result.conversation_id;
-      setConversationId(convId);
+      try {
+        const { data, error: startError } = await supabase.rpc('start_support_conversation');
+        if (cancelled) return;
+        if (startError || !data) {
+          setError(
+            startError
+              ? 'Support chat is not available yet. Please try again later.'
+              : 'Support chat could not be started.',
+          );
+          return;
+        }
+        const result = data as StartResult;
+        const convId = result.conversation_id;
+        setConversationId(convId);
 
-      const { data: msgs, error: msgsError } = await supabase
-        .from('chat_messages')
-        .select('*')
-        .eq('conversation_id', convId)
-        .order('created_at', { ascending: true });
-      if (msgsError) {
-        setError('Messages could not be loaded.');
-      } else if (msgs) {
-        setMessages(msgs as ChatMessage[]);
+        const { data: msgs, error: msgsError } = await supabase
+          .from('chat_messages')
+          .select('*')
+          .eq('conversation_id', convId)
+          .order('created_at', { ascending: true });
+        if (cancelled) return;
+        if (msgsError) {
+          setError('Messages could not be loaded.');
+        } else if (msgs) {
+          setMessages(msgs as ChatMessage[]);
+        }
+      } catch {
+        if (!cancelled) setError('Support chat is not available yet. Please try again later.');
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      setLoading(false);
     })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [open, conversationId, session]);
 
   // Subscribe to new messages via realtime (RLS-scoped to this owner).
@@ -130,11 +152,15 @@ export default function SupportChat() {
       },
     ]);
 
-    const { error: sendError } = await supabase.rpc('post_support_message', {
-      p_conversation_id: conversationId,
-      p_content: content,
-    });
-    if (sendError) {
+    try {
+      const { error: sendError } = await supabase.rpc('post_support_message', {
+        p_conversation_id: conversationId,
+        p_content: content,
+      });
+      if (sendError) {
+        setError('Your message could not be sent. Please try again.');
+      }
+    } catch {
       setError('Your message could not be sent. Please try again.');
     }
   };

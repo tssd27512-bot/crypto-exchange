@@ -13,8 +13,12 @@
  *    sent from the client.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { supabase } from '@/lib/supabase';
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from '@/lib/supabaseEnv';
+import {
+  isSupabaseBackendConfigured,
+  supabase,
+  supabaseBackendError,
+  SUPABASE_NOT_CONFIGURED_CODE,
+} from '@/lib/supabase';
 
 // ---------------------------------------------------------------------------
 // units
@@ -108,6 +112,7 @@ const MISSING_BACKEND_CODES = new Set([
   'PGRST202', // function not found in schema cache
   'PGRST205', // table not found in schema cache
   'PGRST204', // column not found
+  SUPABASE_NOT_CONFIGURED_CODE,
 ]);
 
 function isMissingBackend(err: PostgrestLikeError): boolean {
@@ -166,12 +171,13 @@ export class BackendNotConfigured extends Error {
   }
 }
 
-export const backendConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+export const backendConfigured = isSupabaseBackendConfigured;
 
 function assertConfigured(): void {
   if (!backendConfigured) {
     throw new BackendNotConfigured(
-      'The exchange backend is not configured in this build (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are missing).',
+      supabaseBackendError ??
+        'The exchange backend is not configured in this build (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are missing or invalid).',
     );
   }
 }
@@ -612,6 +618,7 @@ export async function fetchSystemHealth(): Promise<SystemHealthRow[]> {
 }
 
 export async function fetchAppSettings(): Promise<{ mode: string; [key: string]: unknown } | null> {
+  assertConfigured();
   const res = await supabase.from('app_settings').select('*').limit(1).maybeSingle();
   if (res.error) throw res.error;
   return (res.data as { mode: string } | null) ?? null;
@@ -713,6 +720,7 @@ export async function quoteWithdrawalFee(
 }
 
 export async function fetchAppMode(): Promise<string | null> {
+  assertConfigured();
   const res = await supabase.rpc('app_mode');
   if (res.error) throw res.error;
   return typeof res.data === 'string' ? res.data : null;
