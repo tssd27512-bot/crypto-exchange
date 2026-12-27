@@ -7,29 +7,50 @@ import {
 } from 'lucide-react';
 import {
   fetchAppMode,
+  fetchAssets,
   fetchBestPrices,
   fetchMarketStats,
   fetchMarkets,
   fetchMyBalances,
   fetchMyOrders,
   fetchMyTrades,
-  formatUnits,
-  notionalUnits,
   units,
   useQuery,
   useRealtimeTable,
+  type AssetRow,
   type BalanceRow,
   type BestRow,
   type MarketRow,
   type MarketStatsRow,
-  type QueryResult,
   type OrderRow,
+  type QueryResult,
   type TradeRow,
 } from '@/lib/api';
+import {
+  computeMarketVolumeByQuote,
+  formatUnitsOrFallback,
+  summarizeTradeTotalsByQuote,
+  valueBalancesInQuote,
+  type QuoteAggregationResult,
+} from '@/lib/precision';
 import { ErrorBlock, LoadingBlock, UnavailableBlock } from '@/components/DataState';
+
+function renderQuoteTotal(agg: QuoteAggregationResult, maxFractionDigits = 2): string {
+  if (agg.status === 'empty') return '0.00';
+  if (agg.status === 'single' && agg.totalUnits !== null && agg.quoteDecimals !== null && agg.quoteSymbol) {
+    return `${formatUnitsOrFallback(agg.totalUnits, agg.quoteDecimals, maxFractionDigits)} ${agg.quoteSymbol}`;
+  }
+  if (agg.status === 'mixed') {
+    return agg.totalsByQuote
+      .map((b) => `${formatUnitsOrFallback(b.totalUnits, b.quoteDecimals, maxFractionDigits)} ${b.quoteSymbol}`)
+      .join(' · ');
+  }
+  return 'Metadata missing';
+}
 
 export default function DashboardContent() {
   const balances = useQuery<BalanceRow[]>('dash-balances', fetchMyBalances);
+  const assets = useQuery<AssetRow[]>('dash-assets', fetchAssets);
   const markets = useQuery<MarketRow[]>('dash-markets', fetchMarkets);
   const best = useQuery<BestRow[]>('dash-best', fetchBestPrices);
   const stats = useQuery<MarketStatsRow[]>('dash-stats', fetchMarketStats);
@@ -46,11 +67,12 @@ export default function DashboardContent() {
     <div className="space-y-6">
       <BalanceCard
         balances={balances}
+        assets={assets}
         markets={markets}
         best={best}
         mode={mode}
       />
-      <AnalyticsCard orders={orders} trades={trades} />
+      <AnalyticsCard orders={orders} trades={trades} markets={markets} />
       <QuickActions />
       <MarketTable markets={markets} best={best} stats={stats} />
       <MarketStatsCards markets={markets} stats={stats} />
@@ -60,60 +82,15 @@ export default function DashboardContent() {
 
 // ---------------------------------------------------------------------------
 
-function valueBalancesInQuote(
-  balanceRows: BalanceRow[],
-  marketRows: MarketRow[],
-  bestRows: BestRow[],
-): { totalQuoteUnits: bigint; pricedCount: number; heldCount: number; quoteDecimals: number } {
-  const bestByMarket = new Map(bestRows.map((b) => [b.market_id, b]));
-  // Prefer a market quoted in USDT; fall back to the first market for the asset.
-  const marketByBase = new Map<string, MarketRow>();
-  for (const m of marketRows) {
-    const existing = marketByBase.get(m.base_symbol);
-    if (!existing || (m.quote_symbol === 'USDT' && existing.quote_symbol !== 'USDT')) {
-      marketByBase.set(m.base_symbol, m);
-    }
-  }
-
-  let totalQuoteUnits = 0n;
-  let pricedCount = 0;
-  let heldCount = 0;
-  let quoteDecimals = 6;
-
-  for (const row of balanceRows) {
-    const held = units(row.total_units);
-    if (held === 0n) continue;
-    heldCount += 1;
-
-    if (row.symbol === 'USDT') {
-      totalQuoteUnits += held;
-      pricedCount += 1;
-      continue;
-    }
-
-    const market = marketByBase.get(row.symbol);
-    if (!market) continue;
-    const bestRow = bestByMarket.get(market.market_id);
-    const price = units(bestRow?.last_price_units) > 0n
-      ? bestRow?.last_price_units
-      : bestRow?.best_bid_units;
-    if (units(price) === 0n) continue;
-
-    totalQuoteUnits += notionalUnits(held, price, market.notional_scale);
-    pricedCount += 1;
-    quoteDecimals = market.quote_decimals;
-  }
-
-  return { totalQuoteUnits, pricedCount, heldCount, quoteDecimals };
-}
-
 function BalanceCard({
   balances,
+  assets,
   markets,
   best,
   mode,
 }: {
   balances: QueryResult<BalanceRow[]>;
+  assets: QueryResult<AssetRow[]>;
   markets: QueryResult<MarketRow[]>;
   best: QueryResult<BestRow[]>;
   mode: QueryResult<string | null>;
@@ -127,29 +104,37 @@ function BalanceCard({
       : { text: 'Mode unknown', cls: 'bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-white/10' };
 
   const balanceRows = balances.state.status === 'ready' ? balances.state.data : [];
+  const assetRows = assets.state.status === 'ready' ? assets.state.data : [];
   const marketRows = markets.state.status === 'ready' ? markets.state.data : [];
   const bestRows = best.state.status === 'ready' ? best.state.data : [];
 
-  const valuation = valueBalancesInQuote(balanceRows, marketRows, bestRows);
-  const loading = balances.state.status === 'loading' || markets.state.status === 'loading' || best.state.status === 'loading';
+  const valuation = valueBalancesInQuote(balanceRows, marketRows, bestRows, assetRows, 'USDT');
+  const loading =
+    balances.state.status === 'loading' ||
+    assets.state.status === 'loading' ||
+    markets.state.status === 'loading' ||
+    best.state.status === 'loading';
+
+  const totalDisplay =
+    valuation.heldCount === 0
+      ? '0.00 USDT'
+      : valuation.quoteDecimals !== null && valuation.totalQuoteUnits !== null
+      ? `${formatUnitsOrFallback(valuation.totalQuoteUnits, valuation.quoteDecimals, 2)} ${valuation.quoteSymbol}`
+      : '—';
 
   return (
     <div className="relative rounded-2xl bg-gradient-to-br from-surface-light dark:from-surface-dark-2 to-surface-light-2 dark:to-surface-dark-3 border border-gray-200 dark:border-white/5 p-6 card-glow overflow-hidden">
       <div className="absolute top-0 right-0 w-64 h-64 bg-brand-500/5 rounded-full blur-[80px]" />
       <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
         <div>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mb-1">Your total portfolio value</p>
+          <p className="text-sm text-gray-500 dark:text-gray-400 mb-1">Your simulated portfolio value</p>
           <div className="flex items-center gap-3 mb-4">
             {loading ? (
               <div className="flex items-center gap-2 text-2xl font-bold text-gray-400">
                 <Loader2 className="w-6 h-6 animate-spin" /> —
               </div>
             ) : (
-              <h2 className="text-4xl font-bold text-gray-900 dark:text-white">
-                {valuation.heldCount === 0
-                  ? '0.00 USDT'
-                  : `${formatUnits(valuation.totalQuoteUnits, valuation.quoteDecimals, 2)} USDT`}
-              </h2>
+              <h2 className="text-4xl font-bold text-gray-900 dark:text-white">{totalDisplay}</h2>
             )}
             <span className={`px-2.5 py-1 rounded-md text-xs font-medium border ${badge.cls}`}>
               {badge.text}
@@ -161,10 +146,12 @@ function BalanceCard({
               : balances.state.status === 'error'
               ? 'Your balances could not be loaded.'
               : valuation.heldCount === 0
-              ? 'No holdings yet. Deposits are not open yet (no custody or payment provider is configured).'
-              : valuation.pricedCount < valuation.heldCount
-              ? `Valued at the exchange's own last traded price — ${valuation.heldCount - valuation.pricedCount} holding(s) have no traded price yet and are excluded.`
-              : "Valued at the exchange's own last traded price."}
+              ? 'No simulated holdings yet. Real deposits are disabled (no custody or payment provider is configured).'
+              : valuation.quoteDecimals === null
+              ? 'Quote asset decimal metadata (USDT) is missing from backend data; total valuation is hidden.'
+              : valuation.unpricedCount > 0
+              ? `Valued at the paper book's last traded price — ${valuation.unpricedCount} holding(s) lack a price or matching quote metadata and are excluded.`
+              : "Valued at the paper book's own last traded price — no real-money value."}
           </p>
         </div>
         <div className="flex gap-3">
@@ -191,9 +178,11 @@ function BalanceCard({
 function AnalyticsCard({
   orders,
   trades,
+  markets,
 }: {
   orders: QueryResult<OrderRow[]>;
   trades: QueryResult<TradeRow[]>;
+  markets: QueryResult<MarketRow[]>;
 }) {
   const [tab, setTab] = useState<'overview' | 'performance' | 'breakdown'>('overview');
 
@@ -205,19 +194,23 @@ function AnalyticsCard({
 
   const tradeRows = trades.state.status === 'ready' ? trades.state.data : [];
   const orderRows = orders.state.status === 'ready' ? orders.state.data : [];
+  const marketRows = markets.state.status === 'ready' ? markets.state.data : [];
 
   const openOrders = orderRows.filter((o) => o.status === 'new' || o.status === 'partially_filled');
-  const volumeQuote = tradeRows.reduce((sum, t) => sum + units(t.quote_units), 0n);
-  const feesQuote = tradeRows.reduce(
-    (sum, t) => sum + units(t.taker_fee_units) + units(t.maker_fee_units),
-    0n,
-  );
+  const tradeSummary = summarizeTradeTotalsByQuote(tradeRows, marketRows);
+  const metadataReady = trades.state.status === 'ready' && markets.state.status === 'ready';
 
   const stats = [
     { label: 'Trades', value: trades.state.status === 'ready' ? String(tradeRows.length) : '—' },
     { label: 'Open Orders', value: orders.state.status === 'ready' ? String(openOrders.length) : '—' },
-    { label: 'Volume (quote)', value: trades.state.status === 'ready' ? formatUnits(volumeQuote, 6, 2) : '—' },
-    { label: 'Fees Paid (quote)', value: trades.state.status === 'ready' ? formatUnits(feesQuote, 6, 2) : '—' },
+    {
+      label: 'Volume (quote)',
+      value: metadataReady ? renderQuoteTotal(tradeSummary.volume, 2) : '—',
+    },
+    {
+      label: 'Fees Paid (quote)',
+      value: metadataReady ? renderQuoteTotal(tradeSummary.fees, 2) : '—',
+    },
   ];
 
   const blocked =
@@ -256,7 +249,7 @@ function AnalyticsCard({
             {stats.map((s) => (
               <div key={s.label} className="rounded-xl bg-gray-50 dark:bg-surface-dark-3 border border-gray-100 dark:border-white/5 p-4">
                 <p className="text-xs text-gray-500 dark:text-gray-500 mb-1">{s.label}</p>
-                <p className="text-xl font-bold text-gray-900 dark:text-white">{s.value}</p>
+                <p className="text-xl font-bold text-gray-900 dark:text-white break-words">{s.value}</p>
               </div>
             ))}
           </div>
@@ -299,9 +292,9 @@ function EmptyChart({
 
 function QuickActions() {
   const actions = [
-    { icon: ArrowDownToLine, title: 'Deposit', desc: 'See deposit status and history', path: '/deposit' },
-    { icon: Wallet, title: 'Portfolio', desc: 'View your asset allocation', path: '/balance' },
-    { icon: LineChart, title: 'Trade', desc: 'Place a real paper order', path: '/trade' },
+    { icon: ArrowDownToLine, title: 'Deposit', desc: 'View simulated deposit status and history', path: '/deposit' },
+    { icon: Wallet, title: 'Portfolio', desc: 'View your simulated asset allocation', path: '/balance' },
+    { icon: LineChart, title: 'Trade', desc: 'Place a simulated paper order', path: '/trade' },
     { icon: History, title: 'History', desc: 'Review your past orders and trades', path: '/history' },
   ];
 
@@ -426,7 +419,7 @@ function MarketTable({
                       </div>
                     </td>
                     <td className="px-6 py-3.5 text-right text-sm font-semibold text-gray-900 dark:text-white">
-                      {units(last) > 0n ? formatUnits(last, market.price_scale, 8) : 'No trades yet'}
+                      {units(last) > 0n ? formatUnitsOrFallback(last, market.price_scale, 8) : 'No trades yet'}
                     </td>
                     <td className="px-6 py-3.5 text-right">
                       {changePct === null ? (
@@ -439,7 +432,9 @@ function MarketTable({
                       )}
                     </td>
                     <td className="px-6 py-3.5 text-right text-sm text-gray-600 dark:text-gray-300">
-                      {units(volume) > 0n ? `${formatUnits(volume, market.quote_decimals, 2)} ${market.quote_symbol}` : '—'}
+                      {units(volume) > 0n
+                        ? `${formatUnitsOrFallback(volume, market.quote_decimals, 2)} ${market.quote_symbol}`
+                        : '—'}
                     </td>
                   </tr>
                 );
@@ -469,7 +464,8 @@ function MarketStatsCards({
   const marketRows = markets.state.status === 'ready' ? markets.state.data : [];
   const statRows = stats.state.status === 'ready' ? stats.state.data : [];
 
-  const totalVolume = statRows.reduce((sum, s) => sum + units(s.volume_quote_units), 0n);
+  const volumeSummary = computeMarketVolumeByQuote(marketRows, statRows);
+  const volumeReady = stats.state.status === 'ready' && markets.state.status === 'ready';
 
   const movers = statRows
     .map((s) => {
@@ -481,9 +477,20 @@ function MarketStatsCards({
 
   const top = movers.length > 0 ? movers.reduce((a, b) => (b.change > a.change ? b : a)) : null;
 
+  const volumeSub =
+    !volumeReady
+      ? 'Quote volume across markets'
+      : volumeSummary.status === 'missing_metadata'
+      ? `${volumeSummary.missingCount} market(s) missing decimal metadata`
+      : volumeSummary.status === 'mixed'
+      ? 'Grouped separately by quote asset'
+      : volumeSummary.status === 'single' && volumeSummary.quoteSymbol
+      ? `Total in ${volumeSummary.quoteSymbol} (paper book)`
+      : 'No 24h volume recorded';
+
   const cards = [
     { label: 'Markets configured', value: markets.state.status === 'ready' ? String(marketRows.length) : '—', sub: 'Trading pairs in the paper book', icon: BarChart3 },
-    { label: 'Volume (24h)', value: stats.state.status === 'ready' ? formatUnits(totalVolume, 6, 2) : '—', sub: 'Quote units across all markets', icon: LineChart },
+    { label: 'Volume (24h)', value: volumeReady ? renderQuoteTotal(volumeSummary, 2) : '—', sub: volumeSub, icon: LineChart },
     { label: 'Top mover (24h)', value: top ? top.symbol : '—', sub: top ? `${top.change >= 0 ? '+' : ''}${top.change.toFixed(2)}%` : 'No trades in the last 24h', icon: TrendingUp },
   ];
 
@@ -500,7 +507,7 @@ function MarketStatsCards({
               <c.icon className="w-4 h-4 text-brand-600 dark:text-brand-400" />
             </div>
           </div>
-          <p className="text-2xl font-bold text-gray-900 dark:text-white">{c.value}</p>
+          <p className="text-2xl font-bold text-gray-900 dark:text-white break-words">{c.value}</p>
           <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">{c.sub}</p>
         </div>
       ))}

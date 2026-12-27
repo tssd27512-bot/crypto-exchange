@@ -32,10 +32,9 @@ export default function SecuritySection() {
               <span className="text-gradient">Rely On</span>
             </h2>
             <p className="text-gray-600 dark:text-gray-400 mb-6 leading-relaxed">
-              Our platform employs a multi-layered security framework designed to
-              protect your assets at every level. With regular independent reviews
-              and encrypted cold storage, we maintain the highest standards of
-              protection for all users.
+              This paper-trading demo enforces database-level safety gates, row-level security,
+              fail-closed authentication handling, and strict operator permission checks. No real
+              funds, payment processors, or identity documents are handled.
             </p>
             <a
               href="#"

@@ -12,7 +12,7 @@ export default function VerifiedBy() {
         className={`reveal ${inView ? 'in-view' : ''} max-w-7xl mx-auto px-4 sm:px-6 lg:px-8`}
       >
         <p className="text-center text-sm font-medium text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-8">
-          Verified by Industry Leaders
+          Paper-Trading Simulation Safeguards
         </p>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
           {verifiedBy.map((name) => (

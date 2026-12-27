@@ -34,7 +34,6 @@ export default function SupportChat() {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [agentOnline] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
   const activeConvIdRef = useRef<string | null>(null);
@@ -236,10 +235,10 @@ export default function SupportChat() {
               <User className="w-5 h-5 text-white" />
             </div>
             <div>
-              <div className="text-sm font-semibold text-white">Live Support — Chat with a real person</div>
+              <div className="text-sm font-semibold text-white">Customer Support</div>
               <div className="text-xs text-brand-100 flex items-center gap-1.5 mt-0.5">
-                <span className={`w-2 h-2 rounded-full ${agentOnline ? 'bg-green-400' : 'bg-gray-400'}`} />
-                {agentOnline ? 'Agent online' : 'Agent offline'}
+                <span className={`w-2 h-2 rounded-full ${backendConfigured ? 'bg-amber-300' : 'bg-gray-400'}`} />
+                {backendConfigured ? 'Authenticated support chat' : 'Support unavailable'}
               </div>
             </div>
           </div>

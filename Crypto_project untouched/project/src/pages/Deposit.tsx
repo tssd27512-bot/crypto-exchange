@@ -2,28 +2,31 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Building2, CreditCard, Bitcoin, Copy, Check,
-  ChevronDown, ArrowRight, Clock, DollarSign, ShieldCheck,
+  ChevronDown, ArrowRight, Clock, DollarSign, ShieldCheck, AlertCircle,
 } from 'lucide-react';
 import DashboardLayout, { PageHeader } from '@/components/dashboard/DashboardLayout';
 import {
+  fetchAppSettings,
   fetchAssets,
   fetchDepositNetworks,
   fetchMyDepositAddresses,
   fetchMyDeposits,
-  formatUnits,
   useQuery,
   useRealtimeTable,
+  type AppSettingsRow,
   type AssetRow,
   type DepositAddressRow,
   type DepositNetworkRow,
   type DepositRow,
   type QueryResult,
 } from '@/lib/api';
+import { formatUnitsOrFallback } from '@/lib/precision';
 import { EmptyState, ErrorBlock, InfoNote, LoadingBlock, UnavailableBlock } from '@/components/DataState';
 
 type Method = 'bank' | 'card' | 'crypto';
 
 export default function Deposit() {
+  const settings = useQuery<AppSettingsRow | null>('dep-settings', fetchAppSettings);
   const assets = useQuery<AssetRow[]>('dep-assets', fetchAssets);
   const networks = useQuery<DepositNetworkRow[]>('dep-networks', fetchDepositNetworks);
   const addresses = useQuery<DepositAddressRow[]>('dep-addresses', fetchMyDepositAddresses);
@@ -42,6 +45,8 @@ export default function Deposit() {
   );
   const networkRows = networks.state.status === 'ready' ? networks.state.data : [];
   const addressRows = addresses.state.status === 'ready' ? addresses.state.data : [];
+
+  const appSettings = settings.state.status === 'ready' ? settings.state.data : null;
 
   const selectedAsset = useMemo(
     () => assetRows.find((a) => a.symbol === assetSymbol) ?? assetRows[0] ?? null,
@@ -65,30 +70,52 @@ export default function Deposit() {
 
   return (
     <DashboardLayout title="Deposit">
-      <PageHeader title="Deposit" subtitle="Deposits are credited from the exchange's own deposit ledger" />
+      <PageHeader
+        title="Simulated Deposits"
+        subtitle="Paper-trading simulation only — real deposits and payment processors are disabled"
+      />
+
+      {/* Explicit paper-simulation banner */}
+      <div className="mb-6 flex items-start gap-2.5 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200/50 dark:border-amber-500/20 px-5 py-3.5">
+        <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        <div className="text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+          <p className="font-semibold">Paper-Trading Simulation — Do Not Send Real Funds</p>
+          <p className="mt-0.5">
+            No blockchain watcher, custody wallet, bank transfer, or card processor is connected.
+            Any deposit rows shown below are simulated paper-ledger records only.
+            {appSettings
+              ? ` Backend status: mode=${appSettings.mode}, deposits_enabled=${String(
+                  appSettings.deposits_enabled ?? false,
+                )}, paper_deposits_enabled=${String(appSettings.paper_deposits_enabled ?? 'unknown')}.`
+              : ''}
+          </p>
+        </div>
+      </div>
 
       <div className="grid lg:grid-cols-3 gap-6">
         {/* Left: method + form */}
         <div className="lg:col-span-2 space-y-6">
           {/* Method selection */}
           <div className="rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 card-glow p-6">
-            <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-4">Select a deposit method</h3>
+            <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-4">
+              Deposit channel status
+            </h3>
             <div className="grid sm:grid-cols-3 gap-3">
               <MethodCard
                 icon={Building2}
-                label="Bank Transfer"
+                label="Bank Transfer (Disabled)"
                 active={method === 'bank'}
                 onClick={() => setMethod('bank')}
               />
               <MethodCard
                 icon={CreditCard}
-                label="Debit/Credit Card"
+                label="Card Payment (Disabled)"
                 active={method === 'card'}
                 onClick={() => setMethod('card')}
               />
               <MethodCard
                 icon={Bitcoin}
-                label="Crypto Deposit"
+                label="Simulated Crypto Ledger"
                 active={method === 'crypto'}
                 onClick={() => setMethod('crypto')}
               />
@@ -101,12 +128,11 @@ export default function Deposit() {
               <div className="space-y-4">
                 <EmptyState
                   icon={<Building2 className="w-6 h-6 text-gray-300 dark:text-gray-600" />}
-                  title={`${method === 'bank' ? 'Bank transfer' : 'Card'} deposits are not open yet`}
-                  description="No fiat payment provider is configured for this exchange, so no card or bank deposit can be started. This page will show the provider's flow once one is connected."
+                  title={`${method === 'bank' ? 'Bank transfer' : 'Card'} deposits are disabled`}
+                  description="No real payment processor is configured in this paper-trading demo, so no bank or card deposit can be initiated."
                 />
                 <InfoNote>
-                  Nothing is charged and no payment details are collected while the provider is not
-                  configured.
+                  Nothing is charged and no payment or card details are ever collected on this page.
                 </InfoNote>
               </div>
             )}
@@ -118,13 +144,17 @@ export default function Deposit() {
                 ) : assets.state.status === 'loading' ? (
                   <LoadingBlock label="Loading assets…" compact />
                 ) : assetRows.length === 0 ? (
-                  <EmptyState title="No assets configured" description="The backend has no deposit assets yet." compact />
+                  <EmptyState
+                    title="No assets configured"
+                    description="The backend has no simulated deposit assets configured yet."
+                    compact
+                  />
                 ) : (
                   <>
                     {/* Coin selector */}
                     <div>
                       <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
-                        Select Coin
+                        Select Asset (Simulated Metadata)
                       </label>
                       <div className="relative">
                         <button
@@ -161,7 +191,7 @@ export default function Deposit() {
                     {selectedAddress ? (
                       <div>
                         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
-                          Deposit Address ({selectedAddress.network})
+                          Simulated Reference Address ({selectedAddress.network} · {selectedAddress.environment})
                         </label>
                         <div className="flex gap-2">
                           <input
@@ -178,21 +208,21 @@ export default function Deposit() {
                             {copied ? 'Copied' : 'Copy'}
                           </button>
                         </div>
-                        <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-                          Only send {selectedAsset?.symbol} on {selectedAddress.network} to this address.
+                        <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
+                          Simulation reference only ({selectedAddress.environment}) — do not send real cryptocurrency to this string.
                         </p>
                       </div>
                     ) : (
                       <div className="rounded-xl border border-dashed border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-surface-dark-3 p-5">
                         <p className="text-sm font-medium text-gray-900 dark:text-white mb-1">
-                          No deposit address assigned yet
+                          No simulated deposit address assigned
                         </p>
                         <p className="text-xs text-gray-500 dark:text-gray-400">
                           {addresses.state.status === 'unavailable'
-                            ? 'Deposit addresses are issued by the custody provider, and the deposit backend has not been deployed to this project yet.'
+                            ? 'The deposit backend has not been deployed to this project yet.'
                             : addresses.state.status === 'error'
-                            ? 'Your deposit addresses could not be loaded.'
-                            : 'Addresses are issued per user by the custody provider. None has been issued for your account yet — deposits cannot be sent until one is.'}
+                            ? 'Your deposit address records could not be loaded.'
+                            : 'No reference address exists for your paper account. Real custody addresses are disabled in paper mode.'}
                         </p>
                       </div>
                     )}
@@ -200,17 +230,20 @@ export default function Deposit() {
                     {assetNetworks.length > 0 && (
                       <div className="rounded-xl bg-gray-50 dark:bg-surface-dark-3 border border-gray-100 dark:border-white/5 p-4">
                         <p className="text-xs font-medium text-gray-600 dark:text-gray-300 mb-2">
-                          Networks configured for {selectedAsset?.symbol}
+                          Configured paper networks for {selectedAsset?.symbol}
                         </p>
                         <div className="space-y-1.5">
                           {assetNetworks.map((n) => (
                             <div key={`${n.asset_id}-${n.network}`} className="flex items-center justify-between text-xs">
                               <span className="text-gray-600 dark:text-gray-300">
-                                {n.network} {n.enabled ? '' : '(disabled)'}
+                                {n.network} {n.deposit_enabled ? '(paper config)' : '(disabled)'}
                               </span>
                               <span className="text-gray-500 dark:text-gray-400">
-                                min {formatUnits(n.min_amount_units, selectedAsset?.base_decimals ?? 8)} ·{' '}
-                                {n.required_confirmations} confirmations
+                                min{' '}
+                                {n.min_deposit_units != null
+                                  ? formatUnitsOrFallback(n.min_deposit_units, selectedAsset?.base_decimals)
+                                  : 'not configured'}{' '}
+                                · {n.required_confirmations} confirmations
                               </span>
                             </div>
                           ))}
@@ -221,20 +254,23 @@ export default function Deposit() {
                     {/* QR placeholder */}
                     <div>
                       <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
-                        Scan to Deposit
+                        QR Preview (Disabled in Demo)
                       </label>
                       <div className="flex flex-col items-center justify-center w-40 h-40 rounded-xl bg-gray-50 dark:bg-surface-dark-3 border-2 border-dashed border-gray-200 dark:border-white/10 mx-auto">
                         <Bitcoin className="w-10 h-10 text-gray-300 dark:text-gray-600 mb-2" />
-                        <span className="text-xs text-gray-400 dark:text-gray-600">
-                          {selectedAddress ? 'QR generation not configured' : 'No address'}
+                        <span className="text-[11px] text-center px-2 text-gray-400 dark:text-gray-500">
+                          Simulation only — no real deposit QR
                         </span>
                       </div>
                     </div>
 
                     <InfoNote>
-                      A deposit is credited only when the exchange's own deposit ledger records it, at the
-                      network's required confirmations. Nothing on this page creates or credits a deposit
-                      by itself.
+                      Nothing on this page accepts real money or credits a balance by itself. Paper
+                      deposit entries are recorded only through the backend's operator-controlled
+                      paper RPC (<code className="font-mono">record_deposit</code> /{' '}
+                      <code className="font-mono">credit_deposit</code>) while{' '}
+                      <code className="font-mono">mode = paper</code> and{' '}
+                      <code className="font-mono">deposits_enabled = false</code>.
                     </InfoNote>
                   </>
                 )}
@@ -249,9 +285,9 @@ export default function Deposit() {
         {/* Right: info panel */}
         <div className="space-y-4">
           {[
-            { icon: DollarSign, label: 'Minimum Deposit', value: 'Per network (see above)' },
-            { icon: Clock, label: 'Processing Time', value: 'Credited after confirmations' },
-            { icon: ShieldCheck, label: 'Deposit Fee', value: 'No exchange fee recorded' },
+            { icon: DollarSign, label: 'Real Deposits', value: 'Disabled (paper mode)' },
+            { icon: Clock, label: 'Simulated Credit Path', value: 'Operator paper RPC only' },
+            { icon: ShieldCheck, label: 'Real Custody', value: 'None connected' },
           ].map((card) => (
             <div key={card.label} className="rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 p-5">
               <div className="flex items-center gap-3 mb-2">
@@ -267,8 +303,8 @@ export default function Deposit() {
           ))}
 
           <InfoNote>
-            Deposits are credited by the exchange's own ledger from a deposit the backend has verified. No
-            provider adapter (chain watcher, fiat processor) is connected yet.
+            All deposit rows shown in this demo represent simulated paper units with no real-world
+            monetary value.
           </InfoNote>
           <Link
             to="/history"
@@ -291,11 +327,13 @@ function DepositHistory({
   assets: AssetRow[];
 }) {
   const rows = deposits.state.status === 'ready' ? deposits.state.data : [];
-  const symbolFor = (assetId: string) => assets.find((a) => a.id === assetId);
+  const assetFor = (assetId: string) => assets.find((a) => a.id === assetId);
 
   return (
     <div className="rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 card-glow p-6">
-      <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-4">Your Deposits</h3>
+      <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-4">
+        Your Simulated Deposits
+      </h3>
       {deposits.state.status === 'loading' ? (
         <LoadingBlock label="Loading deposits…" compact />
       ) : deposits.state.status === 'unavailable' ? (
@@ -304,8 +342,8 @@ function DepositHistory({
         <ErrorBlock failure={deposits.state.failure} onRetry={deposits.reload} compact />
       ) : rows.length === 0 ? (
         <EmptyState
-          title="No deposits yet"
-          description="Deposits recorded against your account will be listed here with their confirmation status."
+          title="No simulated deposits yet"
+          description="Simulated paper deposit records for your account will appear here."
           compact
         />
       ) : (
@@ -313,11 +351,11 @@ function DepositHistory({
           <table className="w-full">
             <thead>
               <tr className="border-b border-gray-200 dark:border-white/5">
-                {['Asset', 'Network', 'Amount', 'Confirmations', 'Status', 'Detected'].map((h, i) => (
+                {['Asset', 'Network', 'Env', 'Amount', 'Confirmations', 'Status', 'Detected'].map((h, i) => (
                   <th
                     key={h}
                     className={`py-2 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider ${
-                      i === 0 || i === 1 ? 'text-left' : 'text-right'
+                      i <= 2 ? 'text-left' : 'text-right'
                     }`}
                   >
                     {h}
@@ -327,13 +365,14 @@ function DepositHistory({
             </thead>
             <tbody>
               {rows.map((d) => {
-                const asset = symbolFor(d.asset_id);
+                const asset = assetFor(d.asset_id);
                 return (
                   <tr key={d.id} className="border-b border-gray-100 dark:border-white/5 last:border-0">
                     <td className="py-2.5 text-sm font-semibold text-gray-900 dark:text-white">{asset?.symbol ?? '—'}</td>
                     <td className="py-2.5 text-xs text-gray-500 dark:text-gray-400">{d.network}</td>
+                    <td className="py-2.5 text-xs text-amber-600 dark:text-amber-400">{d.environment}</td>
                     <td className="py-2.5 text-sm text-right text-gray-900 dark:text-white">
-                      {formatUnits(d.amount_units, asset?.base_decimals ?? 8)}
+                      {formatUnitsOrFallback(d.amount_units, asset?.base_decimals)}
                     </td>
                     <td className="py-2.5 text-xs text-right text-gray-500 dark:text-gray-400">
                       {d.confirmations}/{d.required_confirmations}

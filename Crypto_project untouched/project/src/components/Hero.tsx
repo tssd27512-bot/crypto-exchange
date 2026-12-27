@@ -20,7 +20,7 @@ export default function Hero() {
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-brand-50 dark:bg-brand-950/50 border border-brand-200/50 dark:border-brand-700/30 mb-6">
               <ShieldCheck className="w-4 h-4 text-brand-600 dark:text-brand-400" />
               <span className="text-xs font-medium text-brand-700 dark:text-brand-300">
-                Trusted by 5M+ users worldwide
+                Paper-Trading Simulation — No Real Money
               </span>
             </div>
 
@@ -33,9 +33,8 @@ export default function Hero() {
 
             {/* Subheadline */}
             <p className="text-base sm:text-lg text-gray-600 dark:text-gray-400 mb-8 max-w-xl mx-auto lg:mx-0 leading-relaxed">
-              Access 200+ digital assets with industry-leading low fees and deep
-              liquidity. Experience a professional-grade trading platform built for
-              traders of every level.
+              Explore a simulated order book, integer base-unit ledger, and role-scoped admin
+              tools. Live trading, real deposits, and real withdrawals remain disabled.
             </p>
 
             {/* CTAs */}
@@ -59,9 +58,9 @@ export default function Hero() {
             {/* Mini stats row */}
             <div className="flex flex-wrap gap-6 justify-center lg:justify-start">
               {[
-                { label: 'Assets', value: '200+' },
-                { label: 'Low Fees', value: '0.05%' },
-                { label: 'Daily Volume', value: '$8.4B' },
+                { label: 'Mode', value: 'Paper' },
+                { label: 'Real Custody', value: 'None' },
+                { label: 'Ledger', value: 'Integer' },
               ].map((s) => (
                 <div key={s.label} className="text-center lg:text-left">
                   <div className="text-2xl font-bold text-gray-900 dark:text-white">{s.value}</div>
@@ -142,18 +141,20 @@ function HeroChart() {
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-2">
             <TrendingUp className="w-5 h-5 text-brand-500" />
-            <span className="text-sm font-semibold text-gray-900 dark:text-white">BTC/USDT</span>
+            <span className="text-sm font-semibold text-gray-900 dark:text-white">BTC/USDT (Demo Sample)</span>
           </div>
           <div className="flex items-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-            <span className="text-xs text-gray-500 dark:text-gray-400">Live</span>
+            <div className="w-2 h-2 rounded-full bg-amber-500" />
+            <span className="text-xs text-gray-500 dark:text-gray-400">Illustrative</span>
           </div>
         </div>
 
         {/* Price */}
         <div className="mb-4">
           <div className="text-3xl font-bold text-gray-900 dark:text-white">$67,234.50</div>
-          <div className="text-sm text-green-500 font-medium">+$1,542.20 (+2.34%)</div>
+          <div className="text-xs text-gray-500 dark:text-gray-400 font-medium">
+            Static sample figure for illustration — not live market data
+          </div>
         </div>
 
         {/* SVG Chart */}
