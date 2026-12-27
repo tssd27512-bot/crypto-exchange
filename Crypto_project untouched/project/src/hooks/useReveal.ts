@@ -4,6 +4,10 @@ export function useReveal<T extends HTMLElement = HTMLDivElement>(options?: Inte
   const ref = useRef<T>(null);
   const [inView, setInView] = useState(false);
 
+  const threshold = options?.threshold ?? 0.15;
+  const rootMargin = options?.rootMargin ?? '0px 0px -50px 0px';
+  const root = options?.root;
+
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -15,12 +19,12 @@ export function useReveal<T extends HTMLElement = HTMLDivElement>(options?: Inte
           observer.unobserve(entry.target);
         }
       },
-      { threshold: 0.15, rootMargin: '0px 0px -50px 0px', ...options }
+      { threshold, rootMargin, root }
     );
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [threshold, rootMargin, root]);
 
   return { ref, inView };
 }

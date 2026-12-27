@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Building2, CreditCard, Bitcoin, Copy, Check,
-  ChevronDown, ArrowRight, Info, Clock, DollarSign, ShieldCheck,
+  ChevronDown, ArrowRight, Clock, DollarSign, ShieldCheck,
 } from 'lucide-react';
 import DashboardLayout, { PageHeader } from '@/components/dashboard/DashboardLayout';
 import {
@@ -36,7 +36,10 @@ export default function Deposit() {
   const [coinDropdown, setCoinDropdown] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const assetRows = assets.state.status === 'ready' ? assets.state.data : [];
+  const assetRows = useMemo(
+    () => (assets.state.status === 'ready' ? assets.state.data : []),
+    [assets.state],
+  );
   const networkRows = networks.state.status === 'ready' ? networks.state.data : [];
   const addressRows = addresses.state.status === 'ready' ? addresses.state.data : [];
 

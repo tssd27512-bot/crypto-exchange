@@ -10,7 +10,6 @@ import type {
   HistoricalRange,
   HistoricalSeries,
   LiveSubscription,
-  LiveTick,
   MarketDataProvider,
   ReferencePrice,
   Result,
@@ -163,7 +162,7 @@ export class StubMarketDataProvider implements MarketDataProvider {
     });
   }
 
-  subscribeLive(asset: Asset, _onTick: (tick: LiveTick) => void): Result<LiveSubscription> {
+  subscribeLive(asset: Asset): Result<LiveSubscription> {
     return err<LiveSubscription>(
       'unsupported_live',
       `Stub provider has no live stream for ${String(asset)}.`,

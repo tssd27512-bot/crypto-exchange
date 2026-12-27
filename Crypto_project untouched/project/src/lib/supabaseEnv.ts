@@ -35,6 +35,8 @@ function str(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
 function normalizeSupabaseUrl(raw: string): string | null {
   if (!raw || /\s/.test(raw)) return null;
   let parsed: URL;
@@ -45,9 +47,13 @@ function normalizeSupabaseUrl(raw: string): string | null {
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
   if (!parsed.hostname) return null;
+  if (parsed.protocol === 'http:' && !LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    return null;
+  }
   if (parsed.username || parsed.password) return null;
   if (parsed.search || parsed.hash) return null;
-  return raw.replace(/\/+$/, '');
+  if (parsed.pathname !== '' && !/^\/+$/.test(parsed.pathname)) return null;
+  return parsed.origin;
 }
 
 function isValidAnonKey(raw: string): boolean {

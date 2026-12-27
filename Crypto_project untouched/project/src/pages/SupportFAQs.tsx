@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, MessageCircle, LifeBuoy, Mail, Search } from 'lucide-react';
+import { ChevronDown, MessageCircle, LifeBuoy, Mail } from 'lucide-react';
 import DashboardLayout, { PageHeader } from '@/components/dashboard/DashboardLayout';
 
 const faqs = [

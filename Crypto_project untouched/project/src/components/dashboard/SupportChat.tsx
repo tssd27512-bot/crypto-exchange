@@ -16,13 +16,13 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { backendConfigured } from '@/lib/api';
 
-interface ChatMessage {
-  id: string;
-  conversation_id: string;
-  sender: 'visitor' | 'agent';
-  content: string;
-  created_at: string;
-}
+import {
+  createChannelReconnectTracker,
+  mergeRealtimeMessage,
+  type AdminChatMessage,
+} from '@/lib/adminChatLogic';
+
+type ChatMessage = AdminChatMessage;
 
 type StartResult = { conversation_id: string; created: boolean };
 
@@ -36,14 +36,47 @@ export default function SupportChat() {
   const [error, setError] = useState<string | null>(null);
   const [agentOnline] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(true);
+  const activeConvIdRef = useRef<string | null>(null);
+
+  activeConvIdRef.current = conversationId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
 
+  const loadThreadMessages = useCallback(async (targetConvId: string) => {
+    if (!backendConfigured) return;
+    try {
+      const { data: msgs, error: msgsError } = await supabase
+        .from('chat_messages')
+        .select('*')
+        .eq('conversation_id', targetConvId)
+        .order('created_at', { ascending: true });
+      if (!mountedRef.current || activeConvIdRef.current !== targetConvId) return;
+      if (msgsError) {
+        setError('Messages could not be loaded.');
+      } else if (msgs) {
+        setMessages(msgs as ChatMessage[]);
+      }
+    } catch {
+      if (mountedRef.current && activeConvIdRef.current === targetConvId) {
+        setError('Messages could not be loaded.');
+      }
+    }
+  }, []);
+
   // Clear local chat state when the session ends so nothing lingers across accounts.
   useEffect(() => {
     if (!session) {
+      activeConvIdRef.current = null;
       setConversationId(null);
       setMessages([]);
       setInput('');
@@ -73,6 +106,7 @@ export default function SupportChat() {
         }
         const result = data as StartResult;
         const convId = result.conversation_id;
+        activeConvIdRef.current = convId;
         setConversationId(convId);
 
         const { data: msgs, error: msgsError } = await supabase
@@ -80,7 +114,7 @@ export default function SupportChat() {
           .select('*')
           .eq('conversation_id', convId)
           .order('created_at', { ascending: true });
-        if (cancelled) return;
+        if (cancelled || activeConvIdRef.current !== convId) return;
         if (msgsError) {
           setError('Messages could not be loaded.');
         } else if (msgs) {
@@ -98,34 +132,42 @@ export default function SupportChat() {
     };
   }, [open, conversationId, session]);
 
-  // Subscribe to new messages via realtime (RLS-scoped to this owner).
+  // Subscribe to new messages via realtime (RLS-scoped to this owner) with reconnect catch-up.
   useEffect(() => {
     if (!conversationId || !backendConfigured) return;
+    const subscribedConvId = conversationId;
+    const tracker = createChannelReconnectTracker({
+      onReconnect: () => {
+        if (mountedRef.current && activeConvIdRef.current === subscribedConvId) {
+          void loadThreadMessages(subscribedConvId);
+        }
+      },
+    });
 
     const channel = supabase
-      .channel(`chat:${conversationId}`)
+      .channel(`chat:${subscribedConvId}`)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
           table: 'chat_messages',
-          filter: `conversation_id=eq.${conversationId}`,
+          filter: `conversation_id=eq.${subscribedConvId}`,
         },
         (payload) => {
-          const newMsg = payload.new as ChatMessage;
-          setMessages((prev) => {
-            if (prev.some((m) => m.id === newMsg.id)) return prev;
-            return [...prev, newMsg];
-          });
+          if (!mountedRef.current || activeConvIdRef.current !== subscribedConvId) return;
+          setMessages((prev) => mergeRealtimeMessage(prev, subscribedConvId, payload.new));
         },
       )
-      .subscribe();
+      .subscribe((status: string) => {
+        tracker.handleStatus(status);
+      });
 
     return () => {
+      tracker.stop();
       void supabase.removeChannel(channel);
     };
-  }, [conversationId]);
+  }, [conversationId, loadThreadMessages]);
 
   useEffect(() => {
     scrollToBottom();
@@ -133,19 +175,20 @@ export default function SupportChat() {
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || !conversationId || !backendConfigured) return;
+    const targetConvId = conversationId;
+    if (!input.trim() || !targetConvId || !backendConfigured) return;
 
     const content = input.trim();
     setInput('');
     setError(null);
 
-    // Optimistic: add message immediately
+    // Optimistic: add message immediately; replaced when Realtime confirms or rolled back on error.
     const tempId = `temp_${Date.now()}`;
     setMessages((prev) => [
       ...prev,
       {
         id: tempId,
-        conversation_id: conversationId,
+        conversation_id: targetConvId,
         sender: 'visitor',
         content,
         created_at: new Date().toISOString(),
@@ -154,14 +197,18 @@ export default function SupportChat() {
 
     try {
       const { error: sendError } = await supabase.rpc('post_support_message', {
-        p_conversation_id: conversationId,
+        p_conversation_id: targetConvId,
         p_content: content,
       });
-      if (sendError) {
+      if (sendError && mountedRef.current && activeConvIdRef.current === targetConvId) {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
         setError('Your message could not be sent. Please try again.');
       }
     } catch {
-      setError('Your message could not be sent. Please try again.');
+      if (mountedRef.current && activeConvIdRef.current === targetConvId) {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setError('Your message could not be sent. Please try again.');
+      }
     }
   };
 

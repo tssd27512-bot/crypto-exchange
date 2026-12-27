@@ -273,7 +273,9 @@ export function useRealtimeTable(
         )
         .subscribe((s: string) => {
           if (s === 'SUBSCRIBED') setStatus('live');
-          else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT') setStatus('unavailable');
+          else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT' || s === 'CLOSED') {
+            setStatus('unavailable');
+          }
         });
     } catch {
       setStatus('unavailable');

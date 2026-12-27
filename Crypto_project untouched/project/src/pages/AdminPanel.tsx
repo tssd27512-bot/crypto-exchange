@@ -813,8 +813,8 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
       setError('New passwords do not match');
       return;
     }
-    if (newPassword.length < 6) {
-      setError('Password must be at least 6 characters');
+    if (newPassword.length < 8) {
+      setError('Password must be at least 8 characters');
       return;
     }
     if (!backendConfigured) {
@@ -931,7 +931,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
             </button>
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !backendConfigured}
               className="flex-1 py-3 text-sm font-semibold text-white bg-gradient-to-r from-brand-600 to-brand-700 rounded-xl hover:from-brand-500 hover:to-brand-600 transition-all glow-purple disabled:opacity-50"
             >
               {loading ? 'Saving...' : 'Update Password'}

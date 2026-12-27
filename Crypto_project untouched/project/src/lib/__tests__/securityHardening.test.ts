@@ -66,6 +66,8 @@ describe('B1 — Supabase env validation and fail-closed client initialization',
       ['not-a-url', 'valid-key', 'VITE_SUPABASE_URL'],
       ['javascript:alert(1)', 'valid-key', 'VITE_SUPABASE_URL'],
       ['ftp://example.supabase.co', 'valid-key', 'VITE_SUPABASE_URL'],
+      ['http://example.supabase.co', 'valid-key', 'VITE_SUPABASE_URL'],
+      ['https://example.supabase.co/rest/v1', 'valid-key', 'VITE_SUPABASE_URL'],
       ['https://user:pass@example.supabase.co', 'valid-key', 'VITE_SUPABASE_URL'],
       ['https://example.supabase.co?foo=bar', 'valid-key', 'VITE_SUPABASE_URL'],
       ['https://example.supabase.co#hash', 'valid-key', 'VITE_SUPABASE_URL'],
@@ -82,7 +84,7 @@ describe('B1 — Supabase env validation and fail-closed client initialization',
     }
   });
 
-  it('accepts valid http/https Supabase URLs and trims trailing slashes', () => {
+  it('accepts valid HTTPS URLs and loopback HTTP dev URLs normalized to origin', () => {
     const prod = resolveSupabaseConfig('https://abcxyz.supabase.co///', 'sb_publishable_testkey');
     expect(prod).toEqual({
       configured: true,
@@ -93,10 +95,11 @@ describe('B1 — Supabase env validation and fail-closed client initialization',
       error: null,
     });
 
-    const local = resolveSupabaseConfig(' http://127.0.0.1:54321/ ', 'local-anon-jwt');
-    expect(local.configured).toBe(true);
-    expect(local.url).toBe('http://127.0.0.1:54321');
-    expect(local.anonKey).toBe('local-anon-jwt');
+    for (const devUrl of [' http://127.0.0.1:54321/ ', 'http://localhost:54321', 'http://[::1]:54321/']) {
+      const local = resolveSupabaseConfig(devUrl, 'local-anon-jwt');
+      expect(local.configured, devUrl).toBe(true);
+      expect(local.anonKey).toBe('local-anon-jwt');
+    }
   });
 
   it('never invokes createClient when config is missing or invalid', () => {
@@ -207,7 +210,15 @@ describe('B2 — legacy static-token admin auth cannot be used', () => {
     );
     expect(chatSrc).toContain("supabase.rpc('start_support_conversation')");
     expect(chatSrc).toContain("supabase.rpc('post_support_message'");
+    expect(chatSrc).toContain('mergeRealtimeMessage(');
+    expect(chatSrc).toContain('createChannelReconnectTracker(');
     expect(chatSrc).not.toMatch(/localStorage|sessionStorage|fetch\(/);
+
+    const apiSrc = fs.readFileSync(path.join(ROOT, 'src/lib/api.ts'), 'utf8');
+    expect(apiSrc).toContain("s === 'CLOSED'");
+
+    const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    expect(pkgJson.engines?.node).toBe('^22.12.0 || ^24.0.0 || >=26.0.0');
   });
 });
 

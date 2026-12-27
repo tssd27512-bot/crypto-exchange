@@ -27,7 +27,6 @@ import type {
   HistoricalRange,
   HistoricalSeries,
   LiveSubscription,
-  LiveTick,
   MarketDataProvider,
   ReferencePrice,
   Result,
@@ -174,7 +173,7 @@ export class CoinGeckoProvider implements MarketDataProvider {
    * these assets, so this reports `unsupported_live` with the reason instead of
    * fabricating a stream. The skeleton in ./liveFeed.ts is ready for a real one.
    */
-  subscribeLive(asset: Asset, _onTick: (tick: LiveTick) => void): Result<LiveSubscription> {
+  subscribeLive(asset: Asset): Result<LiveSubscription> {
     if (!isSupportedAsset(asset)) {
       return err<LiveSubscription>('unsupported_asset', `${String(asset)} is not a supported asset.`);
     }

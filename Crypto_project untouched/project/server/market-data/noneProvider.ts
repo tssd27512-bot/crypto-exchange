@@ -5,12 +5,9 @@
  * request. This is what runs unless the operator opts in.
  */
 import type {
-  Asset,
   Attribution,
-  HistoricalRange,
   HistoricalSeries,
   LiveSubscription,
-  LiveTick,
   MarketDataProvider,
   ReferencePrice,
   Result,
@@ -27,15 +24,15 @@ export class NoneProvider implements MarketDataProvider {
     return false;
   }
 
-  async getReferencePrice(asset: Asset): Promise<Result<ReferencePrice>> {
+  async getReferencePrice(): Promise<Result<ReferencePrice>> {
     return err<ReferencePrice>('not_configured', this.reason);
   }
 
-  async getHistorical(asset: Asset, range: HistoricalRange): Promise<Result<HistoricalSeries>> {
+  async getHistorical(): Promise<Result<HistoricalSeries>> {
     return err<HistoricalSeries>('not_configured', this.reason);
   }
 
-  subscribeLive(asset: Asset, _onTick: (tick: LiveTick) => void): Result<LiveSubscription> {
+  subscribeLive(): Result<LiveSubscription> {
     return err<LiveSubscription>('not_configured', this.reason);
   }
 }

@@ -38,7 +38,10 @@ export default function Trade() {
   const orders = useQuery<OrderRow[]>('trade-orders', fetchMyOrders);
 
   const [marketSymbol, setMarketSymbol] = useState<string | null>(null);
-  const marketRows = markets.state.status === 'ready' ? markets.state.data : [];
+  const marketRows = useMemo(
+    () => (markets.state.status === 'ready' ? markets.state.data : []),
+    [markets.state],
+  );
   const selected = useMemo(
     () => marketRows.find((m) => m.market_symbol === marketSymbol) ?? marketRows[0] ?? null,
     [marketRows, marketSymbol],
@@ -274,7 +277,6 @@ function OrderForm({
   };
 
   if (result) {
-    const filled = units(result.filled_qty_units);
     const rejected = result.status === 'rejected';
     return (
       <div className="rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 card-glow p-6 text-center">
