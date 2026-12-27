@@ -9,8 +9,8 @@
  *  - Past the grace window the entry is dropped: the caller must fetch again or
  *    report `unavailable`.
  */
-import type { Clock } from './clock';
-import { systemClock } from './clock';
+import type { Clock } from './clock.ts';
+import { systemClock } from './clock.ts';
 
 export interface CacheLookup<T> {
   value: T;

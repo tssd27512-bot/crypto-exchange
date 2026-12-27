@@ -15,8 +15,9 @@ import {
   ReactNode,
 } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
-import { supabase } from '@/lib/supabase';
+import { supabase, supabaseBackendError } from '@/lib/supabase';
 import { backendConfigured } from '@/lib/api';
+import { createInitialAuthState, reduceAuthState, type AuthState } from '@/lib/authState';
 
 export interface SignUpMeta {
   firstName?: string;
@@ -56,42 +57,68 @@ function friendlyAuthError(message: string): string {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [unavailable, setUnavailable] = useState<string | null>(null);
+  const [authState, setAuthState] = useState<AuthState>(createInitialAuthState);
+  const { session, loading, unavailable } = authState;
 
   useEffect(() => {
     if (!backendConfigured) {
-      setUnavailable(
-        'Authentication is not configured in this build (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are missing).',
+      setAuthState((prev) =>
+        reduceAuthState(prev, {
+          type: 'unconfigured',
+          message:
+            supabaseBackendError ??
+            'Authentication is not configured in this build (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are missing or invalid).',
+        }),
       );
-      setLoading(false);
       return;
     }
 
     let cancelled = false;
+    let authEventReceived = false;
+
+    const { data: sub } = supabase.auth.onAuthStateChange((event, next) => {
+      if (cancelled) return;
+      authEventReceived = true;
+      setAuthState((prev) =>
+        reduceAuthState(prev, {
+          type: 'authStateChange',
+          backendConfigured,
+          configError: supabaseBackendError,
+          event,
+          session: next,
+        }),
+      );
+    });
 
     supabase.auth
       .getSession()
       .then(({ data, error }) => {
         if (cancelled) return;
-        if (error) setUnavailable(friendlyAuthError(error.message));
-        setSession(data.session ?? null);
+        setAuthState((prev) =>
+          reduceAuthState(prev, {
+            type: 'getSessionResult',
+            backendConfigured,
+            configError: supabaseBackendError,
+            session: error ? null : (data.session ?? null),
+            errorMessage: error ? friendlyAuthError(error.message) : null,
+            authEventAlreadyReceived: authEventReceived,
+          }),
+        );
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setUnavailable(
-          err instanceof Error ? friendlyAuthError(err.message) : 'Could not read the session.',
+        setAuthState((prev) =>
+          reduceAuthState(prev, {
+            type: 'getSessionResult',
+            backendConfigured,
+            configError: supabaseBackendError,
+            session: null,
+            errorMessage:
+              err instanceof Error ? friendlyAuthError(err.message) : 'Could not read the session.',
+            authEventAlreadyReceived: authEventReceived,
+          }),
         );
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
-
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
-      setSession(next);
-      setLoading(false);
-    });
 
     return () => {
       cancelled = true;
@@ -100,11 +127,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback(async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    return { error: error ? friendlyAuthError(error.message) : null };
+    if (!backendConfigured) {
+      return { error: supabaseBackendError ?? 'Authentication is not configured in this build.' };
+    }
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) return { error: friendlyAuthError(error.message) };
+    if (data.session) {
+      setAuthState((prev) =>
+        reduceAuthState(prev, {
+          type: 'authStateChange',
+          backendConfigured,
+          configError: supabaseBackendError,
+          event: 'SIGNED_IN',
+          session: data.session,
+        }),
+      );
+    }
+    return { error: null };
   }, []);
 
   const signUp = useCallback(async (email: string, password: string, meta: SignUpMeta) => {
+    if (!backendConfigured) {
+      return {
+        error: supabaseBackendError ?? 'Authentication is not configured in this build.',
+        needsEmailConfirmation: false,
+      };
+    }
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
@@ -116,11 +164,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
     });
     if (error) return { error: friendlyAuthError(error.message), needsEmailConfirmation: false };
+    if (data.session) {
+      setAuthState((prev) =>
+        reduceAuthState(prev, {
+          type: 'authStateChange',
+          backendConfigured,
+          configError: supabaseBackendError,
+          event: 'SIGNED_IN',
+          session: data.session,
+        }),
+      );
+    }
     // Supabase returns no session when the project requires email confirmation.
     return { error: null, needsEmailConfirmation: !data.session };
   }, []);
 
   const signOut = useCallback(async () => {
+    if (!backendConfigured) {
+      setAuthState((prev) =>
+        reduceAuthState(prev, {
+          type: 'unconfigured',
+          message:
+            supabaseBackendError ??
+            'Authentication is not configured in this build (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are missing or invalid).',
+        }),
+      );
+      return;
+    }
     await supabase.auth.signOut();
   }, []);
 

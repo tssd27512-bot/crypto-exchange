@@ -8,11 +8,11 @@
  * nothing else.
  */
 import { describe, expect, it } from 'vitest';
-import { createMarketDataProvider } from '../index';
-import { COINGECKO_ASSET_IDS } from '../assets';
-import type { MarketDataProvider } from '../types';
-import { SUPPORTED_ASSETS, HISTORICAL_RANGES } from '../types';
-import { RecordingSleeper, StubClock, StubMarketDataProvider, StubTransport, jsonResponse } from '../testing/stubs';
+import { createMarketDataProvider } from '../index.ts';
+import { COINGECKO_ASSET_IDS } from '../assets.ts';
+import type { MarketDataProvider } from '../types.ts';
+import { SUPPORTED_ASSETS, HISTORICAL_RANGES } from '../types.ts';
+import { RecordingSleeper, StubClock, StubMarketDataProvider, StubTransport, jsonResponse } from '../testing/stubs.ts';
 
 const CONFIGURED_ENV = {
   MARKET_DATA_PROVIDER: 'coingecko',

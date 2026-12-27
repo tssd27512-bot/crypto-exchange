@@ -1,4 +1,4 @@
-import { Clock, Check, Info, ShieldCheck, FileCheck, Lock } from 'lucide-react';
+import { Clock, Check, Info, ShieldCheck, Ban, Lock } from 'lucide-react';
 import DashboardLayout, { PageHeader } from '@/components/dashboard/DashboardLayout';
 import {
   fetchKycLevels,
@@ -16,16 +16,41 @@ export default function KYCVerification() {
   const currentLevel = status.state.status === 'ready' ? status.state.data?.level ?? null : null;
   const levelRows = levels.state.status === 'ready' ? levels.state.data : [];
   const currentLevelName =
-    currentLevel !== null ? levelRows.find((l) => l.level === currentLevel)?.name ?? `level ${currentLevel}` : null;
+    currentLevel !== null
+      ? levelRows.find((l) => l.level === currentLevel)?.name ?? `level ${currentLevel}`
+      : null;
 
   return (
     <DashboardLayout title="KYC Verification">
-      <PageHeader title="KYC Verification" subtitle="Your identity tier, read from the exchange backend" />
+      <PageHeader
+        title="KYC Verification"
+        subtitle="Inactive in this paper-trading demo — no identity documents are collected"
+      />
 
       <div className="max-w-2xl space-y-6">
-        {/* Status badge — real value from my_kyc_status() */}
+        {/* Paper-demo inactive notice */}
+        <div className="rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 card-glow p-6">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-500/10 flex items-center justify-center shrink-0">
+              <Ban className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-gray-900 dark:text-white mb-1">
+                Identity verification is not active in this paper-trading demo
+              </p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
+                This application runs exclusively as a paper-trading simulation with no real-money
+                deposits, withdrawals, or custody. No government ID, proof of address, or sensitive
+                personal information is required, accepted, or collected here. Submission is
+                intentionally disabled.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Read-only backend status */}
         {status.state.status === 'loading' ? (
-          <LoadingBlock label="Reading your KYC status…" compact />
+          <LoadingBlock label="Reading account verification tier…" compact />
         ) : status.state.status === 'unavailable' ? (
           <UnavailableBlock failure={status.state.failure} onRetry={status.reload} compact />
         ) : status.state.status === 'error' ? (
@@ -47,8 +72,8 @@ export default function KYCVerification() {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-gray-900 dark:text-white">
-                  {currentLevelName ?? 'Unknown level'}
+                <span className="text-sm font-semibold text-gray-900 dark:text-white capitalize">
+                  {currentLevelName ?? 'Unverified (demo default)'}
                 </span>
                 <span
                   className={`px-2 py-0.5 rounded-md text-xs font-medium border ${
@@ -62,8 +87,8 @@ export default function KYCVerification() {
               </div>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                 {status.state.data?.provider
-                  ? `Checked by ${status.state.data.provider}`
-                  : 'No verification provider has checked this account.'}
+                  ? `Recorded source: ${status.state.data.provider}`
+                  : 'No verification provider is connected in this demo.'}
                 {status.state.data?.updated_at
                   ? ` · updated ${new Date(status.state.data.updated_at).toLocaleDateString()}`
                   : ''}
@@ -72,13 +97,19 @@ export default function KYCVerification() {
           </div>
         )}
 
-        {/* Tiers */}
+        {/* Reference tier list */}
         <div className="rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 card-glow p-6">
-          <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-4">Verification tiers</h3>
+          <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-1">
+            Schema reference tiers (read-only)
+          </h3>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mb-4">
+            Displayed from backend metadata only. Paper trading does not require completing any
+            verification tier.
+          </p>
           {levels.state.status === 'unavailable' ? (
             <UnavailableBlock failure={levels.state.failure} onRetry={levels.reload} compact />
           ) : levels.state.status === 'loading' ? (
-            <LoadingBlock label="Loading tiers…" compact />
+            <LoadingBlock label="Loading tier definitions…" compact />
           ) : levels.state.status === 'error' ? (
             <ErrorBlock failure={levels.state.failure} onRetry={levels.reload} compact />
           ) : (
@@ -110,42 +141,25 @@ export default function KYCVerification() {
           )}
         </div>
 
-        {/* Submission path */}
-        <div className="rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 card-glow p-6">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-brand-50 dark:bg-brand-950/40 flex items-center justify-center shrink-0">
-              <FileCheck className="w-5 h-5 text-brand-600 dark:text-brand-400" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-gray-900 dark:text-white mb-1">
-                Identity checks are not open yet
-              </p>
-              <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
-                No KYC provider is connected, so no document can be uploaded and no application can be
-                submitted from this page. When a provider is connected, this is where the check starts;
-                a verification level is only ever granted by the exchange backend after the provider
-                approves it.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Security note */}
+        {/* Data minimization note */}
         <div className="flex items-start gap-3 rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 p-5">
           <ShieldCheck className="w-5 h-5 text-brand-600 dark:text-brand-400 shrink-0 mt-0.5" />
           <div>
-            <p className="text-sm font-medium text-gray-900 dark:text-white mb-1">Your data is protected</p>
+            <p className="text-sm font-medium text-gray-900 dark:text-white mb-1">
+              No personal identity documents stored
+            </p>
             <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
-              The exchange database stores no identity documents and no personal data — only opaque
-              references supplied by the provider, with a guard that rejects personal-data fields.
+              The exchange schema stores no identity documents and enforces a denylist guard that
+              rejects personal-data fields. Client KYC submission is intentionally kept inactive in
+              this demonstration.
             </p>
           </div>
         </div>
 
         <InfoNote>
           <span className="inline-flex items-center gap-1.5">
-            <Info className="w-3.5 h-3.5" />
-            Your tier comes from the backend's own KYC record; nothing on this page can raise it.
+            <Info className="w-3.5 h-3.5 shrink-0" />
+            Read-only view: nothing on this page collects documents or calls submit_my_kyc.
           </span>
         </InfoNote>
       </div>

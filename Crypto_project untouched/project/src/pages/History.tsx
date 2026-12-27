@@ -1,23 +1,27 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { History as HistoryIcon } from 'lucide-react';
 import DashboardLayout, { PageHeader } from '@/components/dashboard/DashboardLayout';
 import {
+  fetchAssets,
+  fetchMarkets,
   fetchMyDeposits,
   fetchMyLedger,
   fetchMyOrders,
   fetchMyTrades,
   fetchMyWithdrawals,
-  formatUnits,
   units,
   useQuery,
+  type AssetRow,
   type DepositRow,
   type LedgerTransactionRow,
+  type MarketRow,
   type OrderRow,
   type QueryResult,
   type TradeRow,
   type WithdrawalRow,
 } from '@/lib/api';
+import { formatUnitsOrFallback } from '@/lib/precision';
 import { EmptyState, ErrorBlock, InfoNote, LoadingBlock, UnavailableBlock } from '@/components/DataState';
 
 type Tab = 'orders' | 'trades' | 'ledger' | 'deposits' | 'withdrawals';
@@ -37,10 +41,24 @@ export default function History() {
   const ledger = useQuery<LedgerTransactionRow[]>('hist-ledger', fetchMyLedger);
   const deposits = useQuery<DepositRow[]>('hist-deposits', fetchMyDeposits);
   const withdrawals = useQuery<WithdrawalRow[]>('hist-withdrawals', fetchMyWithdrawals);
+  const markets = useQuery<MarketRow[]>('hist-markets', fetchMarkets);
+  const assets = useQuery<AssetRow[]>('hist-assets', fetchAssets);
+
+  const marketById = useMemo(
+    () => new Map((markets.state.status === 'ready' ? markets.state.data : []).map((m) => [m.market_id, m])),
+    [markets.state],
+  );
+  const assetById = useMemo(
+    () => new Map((assets.state.status === 'ready' ? assets.state.data : []).map((a) => [a.id, a])),
+    [assets.state],
+  );
 
   return (
     <DashboardLayout title="History">
-      <PageHeader title="History" subtitle="Every row below is read from the exchange backend" />
+      <PageHeader
+        title="History"
+        subtitle="Simulated paper-trading records read from the exchange backend"
+      />
 
       <div className="max-w-4xl space-y-6">
         <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-gray-100 dark:bg-white/5 w-fit">
@@ -64,25 +82,29 @@ export default function History() {
             <Rows
               query={orders}
               empty="No orders yet"
-              emptyDesc="Orders you place appear here with their final status."
+              emptyDesc="Simulated orders you place appear here with their final status."
               render={(rows: OrderRow[]) =>
-                rows.map((o) => (
-                  <Row
-                    key={o.id}
-                    title={`${o.side.toUpperCase()} ${formatUnits(o.qty_units, 8, 8)} @ ${
-                      o.price_units ? formatUnits(o.price_units, 8, 8) : 'market'
-                    }`}
-                    subtitle={`${o.type} · ${o.time_in_force} · ${o.environment} · filled ${formatUnits(
-                      o.filled_qty_units,
-                      8,
-                      8,
-                    )}${o.cancel_reason ? ` · ${o.cancel_reason}` : ''}${
-                      o.reject_reason ? ` · ${o.reject_reason}` : ''
-                    }`}
-                    right={o.status}
-                    when={o.created_at}
-                  />
-                ))
+                rows.map((o) => {
+                  const m = marketById.get(o.market_id);
+                  const qtyDisplay = formatUnitsOrFallback(o.qty_units, m?.base_decimals, 8);
+                  const priceDisplay = o.price_units
+                    ? formatUnitsOrFallback(o.price_units, m?.price_scale, 8)
+                    : 'market';
+                  const filledDisplay = formatUnitsOrFallback(o.filled_qty_units, m?.base_decimals, 8);
+                  return (
+                    <Row
+                      key={o.id}
+                      title={`${o.side.toUpperCase()} ${qtyDisplay}${m ? ` ${m.base_symbol}` : ''} @ ${priceDisplay}`}
+                      subtitle={`${m ? `${m.market_symbol} · ` : 'missing market metadata · '}${o.type} · ${o.time_in_force} · ${
+                        o.environment
+                      } · filled ${filledDisplay}${
+                        o.cancel_reason ? ` · ${o.cancel_reason}` : ''
+                      }${o.reject_reason ? ` · ${o.reject_reason}` : ''}`}
+                      right={o.status}
+                      when={o.created_at}
+                    />
+                  );
+                })
               }
             />
           )}
@@ -91,21 +113,30 @@ export default function History() {
             <Rows
               query={trades}
               empty="No trades yet"
-              emptyDesc="Fills against your orders are recorded here by the matching engine."
+              emptyDesc="Simulated fills against your orders are recorded here by the matching engine."
               render={(rows: TradeRow[]) =>
-                rows.map((t) => (
-                  <Row
-                    key={t.id}
-                    title={`${formatUnits(t.qty_units, 8, 8)} @ ${formatUnits(t.price_units, 8, 8)}`}
-                    subtitle={`quote ${formatUnits(t.quote_units, 6, 2)} · fees ${formatUnits(
-                      units(t.taker_fee_units) + units(t.maker_fee_units),
-                      6,
-                      8,
-                    )}`}
-                    right="filled"
-                    when={t.created_at}
-                  />
-                ))
+                rows.map((t) => {
+                  const m = marketById.get(t.market_id);
+                  const qtyDisplay = formatUnitsOrFallback(t.qty_units, m?.base_decimals, 8);
+                  const priceDisplay = formatUnitsOrFallback(t.price_units, m?.price_scale, 8);
+                  const quoteDisplay = formatUnitsOrFallback(t.quote_units, m?.quote_decimals, 2);
+                  const feeDisplay = formatUnitsOrFallback(
+                    units(t.taker_fee_units) + units(t.maker_fee_units),
+                    m?.quote_decimals,
+                    8,
+                  );
+                  return (
+                    <Row
+                      key={t.id}
+                      title={`${qtyDisplay}${m ? ` ${m.base_symbol}` : ''} @ ${priceDisplay}`}
+                      subtitle={`${m ? `${m.market_symbol} · ` : 'missing market metadata · '}quote ${quoteDisplay}${
+                        m ? ` ${m.quote_symbol}` : ''
+                      } · fees ${feeDisplay}`}
+                      right="filled"
+                      when={t.created_at}
+                    />
+                  );
+                })
               }
             />
           )}
@@ -114,7 +145,7 @@ export default function History() {
             <Rows
               query={ledger}
               empty="No ledger entries yet"
-              emptyDesc="The append-only ledger records every balance movement; it is empty for a new account."
+              emptyDesc="The append-only paper ledger records every simulated balance movement."
               render={(rows: LedgerTransactionRow[]) =>
                 rows.map((l) => (
                   <Row
@@ -132,18 +163,22 @@ export default function History() {
           {tab === 'deposits' && (
             <Rows
               query={deposits}
-              empty="No deposits yet"
-              emptyDesc="Credited deposits are listed here once the backend records them."
+              empty="No simulated deposits yet"
+              emptyDesc="Simulated deposit records appear here once recorded in the paper ledger."
               render={(rows: DepositRow[]) =>
-                rows.map((d) => (
-                  <Row
-                    key={d.id}
-                    title={`${formatUnits(d.amount_units, 8)} · ${d.network}`}
-                    subtitle={`confirmations ${d.confirmations}/${d.required_confirmations} · ${d.environment}`}
-                    right={d.status}
-                    when={d.detected_at}
-                  />
-                ))
+                rows.map((d) => {
+                  const asset = assetById.get(d.asset_id);
+                  const amountDisplay = formatUnitsOrFallback(d.amount_units, asset?.base_decimals, 8);
+                  return (
+                    <Row
+                      key={d.id}
+                      title={`${amountDisplay}${asset ? ` ${asset.symbol}` : ''} · ${d.network}`}
+                      subtitle={`${asset ? '' : 'missing asset metadata · '}confirmations ${d.confirmations}/${d.required_confirmations} · ${d.environment}`}
+                      right={d.status}
+                      when={d.detected_at}
+                    />
+                  );
+                })
               }
             />
           )}
@@ -151,26 +186,30 @@ export default function History() {
           {tab === 'withdrawals' && (
             <Rows
               query={withdrawals}
-              empty="No withdrawals yet"
-              emptyDesc="Withdrawal requests appear here with their status."
+              empty="No simulated withdrawals yet"
+              emptyDesc="Paper withdrawal requests appear here with their status."
               render={(rows: WithdrawalRow[]) =>
-                rows.map((w) => (
-                  <Row
-                    key={w.id}
-                    title={`${formatUnits(w.amount_units, 8)} · ${w.network}`}
-                    subtitle={w.destination_address}
-                    right={w.status}
-                    when={w.requested_at}
-                  />
-                ))
+                rows.map((w) => {
+                  const asset = assetById.get(w.asset_id);
+                  const amountDisplay = formatUnitsOrFallback(w.amount_units, asset?.base_decimals, 8);
+                  return (
+                    <Row
+                      key={w.id}
+                      title={`${amountDisplay}${asset ? ` ${asset.symbol}` : ''} · ${w.network}`}
+                      subtitle={`${asset ? '' : 'missing asset metadata · '}${w.destination_address}`}
+                      right={w.status}
+                      when={w.requested_at}
+                    />
+                  );
+                })
               }
             />
           )}
         </div>
 
         <InfoNote>
-          History is read-only and comes from the exchange's own tables. If a section says "not available
-          yet", the backend has not been deployed to this project.
+          History is read-only and comes from the paper-trading backend. Amounts with missing
+          decimal metadata display "—" instead of assuming a default precision.
         </InfoNote>
 
         <Link

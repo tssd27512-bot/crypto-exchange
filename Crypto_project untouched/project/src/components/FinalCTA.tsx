@@ -22,8 +22,8 @@ export default function FinalCTA() {
               Ready to Trade with Confidence?
             </h2>
             <p className="text-lg text-brand-100 mb-8 max-w-2xl mx-auto">
-              Join over 5 million traders worldwide. Create your free account and
-              start trading in minutes.
+              Create a demonstration account when a Supabase backend is configured to explore the
+              simulated order book and integer ledger.
             </p>
             <Link
               to="/sign-up"

@@ -1,3 +1,12 @@
+/**
+ * Demonstration copy and UI navigation metadata for the GlobalTradeVX
+ * paper-trading landing page.
+ *
+ * IMPORTANT: Everything in this module is demonstration/sample content only.
+ * It does not represent live users, real trading volume, third-party audits,
+ * insurance coverage, or real financial services.
+ */
+
 export interface MarketAsset {
   symbol: string;
   name: string;
@@ -7,151 +16,145 @@ export interface MarketAsset {
   color: string;
 }
 
-export const dashboardMarketData: MarketAsset[] = [
-  { symbol: 'BTC', name: 'Bitcoin', price: 67234.50, change24h: 2.34, volume: '$28.4B', color: '#f7931a' },
-  { symbol: 'ETH', name: 'Ethereum', price: 3512.80, change24h: 3.12, volume: '$14.2B', color: '#627eea' },
-  { symbol: 'BNB', name: 'BNB', price: 589.30, change24h: -0.87, volume: '$2.1B', color: '#f3ba2f' },
-  { symbol: 'SOL', name: 'Solana', price: 178.45, change24h: 5.67, volume: '$4.8B', color: '#9945ff' },
-  { symbol: 'XRP', name: 'XRP', price: 0.6234, change24h: 1.45, volume: '$1.9B', color: '#23292f' },
-  { symbol: 'ADA', name: 'Cardano', price: 0.4567, change24h: -2.13, volume: '$890M', color: '#0033ad' },
-  { symbol: 'DOGE', name: 'Dogecoin', price: 0.1342, change24h: 4.23, volume: '$1.2B', color: '#c2a633' },
-  { symbol: 'DOT', name: 'Polkadot', price: 7.89, change24h: 0.92, volume: '$620M', color: '#e6007a' },
-  { symbol: 'MATIC', name: 'Polygon', price: 0.8923, change24h: 1.78, volume: '$450M', color: '#8247e5' },
-  { symbol: 'AVAX', name: 'Avalanche', price: 42.15, change24h: -1.34, volume: '$780M', color: '#e84142' },
-  { symbol: 'LINK', name: 'Chainlink', price: 18.42, change24h: 3.45, volume: '$680M', color: '#2a5ada' },
-  { symbol: 'UNI', name: 'Uniswap', price: 9.87, change24h: -0.56, volume: '$320M', color: '#ff007a' },
-  { symbol: 'LTC', name: 'Litecoin', price: 84.50, change24h: 1.12, volume: '$540M', color: '#345d9d' },
+/**
+ * Unused static sample market rows retained solely as typed demonstration
+ * fixtures. Live/paper markets are always fetched from the Supabase backend.
+ */
+export const demoMarketSamples: MarketAsset[] = [
+  { symbol: 'BTC', name: 'Bitcoin (Demo Sample)', price: 67234.5, change24h: 2.34, volume: 'Sample', color: '#f7931a' },
+  { symbol: 'ETH', name: 'Ethereum (Demo Sample)', price: 3512.8, change24h: 3.12, volume: 'Sample', color: '#627eea' },
+  { symbol: 'SOL', name: 'Solana (Demo Sample)', price: 178.45, change24h: 5.67, volume: 'Sample', color: '#9945ff' },
 ];
 
 export const trustCards = [
   {
     icon: 'shield-check',
-    title: 'Security Reviewed',
-    value: 'SecureChain Labs',
-    sub: '98% Security Score',
-    description: 'Independently audited with a near-perfect security rating across all systems.',
+    title: 'Paper-Only Mode',
+    value: 'Simulation',
+    sub: 'No Real Funds',
+    description: 'Database safety flags keep live trading, real deposits, and real withdrawals disabled.',
   },
   {
     icon: 'users',
-    title: 'Global Community',
-    value: '5M+ Users',
-    sub: 'Active Traders',
-    description: 'A growing worldwide community of traders trust our platform every day.',
+    title: 'Account Isolation',
+    value: 'Row-Level Security',
+    sub: 'Per-User Scope',
+    description: 'Queries are restricted to your authenticated session and verified server-side RPCs.',
   },
   {
     icon: 'lock',
-    title: 'Funds Protection',
-    value: 'GuardianTrust',
-    sub: 'Insurance Partner',
-    description: 'User funds are backed by industry-leading insurance coverage for peace of mind.',
+    title: 'Integer Ledger',
+    value: 'Base Units',
+    sub: 'No Float Rounding',
+    description: 'Balances and order quantities are tracked as exact integer base units in PostgreSQL.',
   },
   {
     icon: 'zap',
-    title: 'Best Execution',
-    value: '0.05%',
-    sub: 'Taker Fee',
-    description: 'Among the most competitive fee structures in the digital asset industry.',
+    title: 'Honest States',
+    value: 'Fail-Closed',
+    sub: 'Explicit Status',
+    description: 'Missing backend configuration or disabled features display clear notices instead of mock data.',
   },
 ];
 
 export const features = [
   {
     icon: 'zap',
-    title: 'Lightning Execution',
-    description: 'Orders matched in under 10 milliseconds with our high-performance matching engine.',
+    title: 'Paper Order Book',
+    description: 'Place simulated limit and market orders against the PostgreSQL matching engine.',
   },
   {
     icon: 'bar-chart',
-    title: 'Advanced Charting',
-    description: 'Professional-grade charts with 100+ indicators and real-time market data visualization.',
+    title: 'Real-Time Updates',
+    description: 'Subscribe to scoped Supabase Realtime updates for balances, orders, trades, and chat.',
   },
   {
     icon: 'globe',
-    title: '800+ Markets',
-    description: 'Trade hundreds of spot and futures pairs across all major digital assets.',
+    title: 'Decimal Precision',
+    description: 'Format quantities, prices, and fees strictly from each asset and market metadata record.',
   },
   {
     icon: 'earth',
-    title: 'Global Availability',
-    description: 'Accessible in 190+ countries with localized support and multi-language interfaces.',
+    title: 'Operator Console',
+    description: 'Role-checked operator views separate customer support and administrative permissions.',
   },
 ];
 
 export const verifiedBy = [
-  'SecureChain Labs',
-  'GuardianTrust',
-  'AuditForge',
-  'CryptoShield',
+  'Paper Mode Only',
+  'RLS Enforced',
+  'Integer Ledger',
+  'Zero Real Custody',
 ];
 
 export const howItWorks = [
   {
     icon: 'user-plus',
     title: 'Create Account',
-    description: 'Sign up in minutes with a secure, streamlined verification process.',
+    description: 'Sign up using Supabase authentication when a backend project is configured.',
   },
   {
     icon: 'credit-card',
-    title: 'Deposit Funds',
-    description: 'Add funds via bank transfer, card, or crypto deposit with zero hassle.',
+    title: 'Inspect Paper Ledger',
+    description: 'Review configured assets, networks, and simulated balances with no real payments.',
   },
   {
     icon: 'trending-up',
-    title: 'Start Trading',
-    description: 'Access 800+ markets with professional tools and real-time data.',
+    title: 'Place Paper Orders',
+    description: 'Test simulated limit and market orders through the paper-only matching engine.',
   },
   {
     icon: 'arrow-down-to-line',
-    title: 'Withdraw Anytime',
-    description: 'Cash out your earnings quickly with flexible withdrawal options.',
+    title: 'Track History',
+    description: 'Inspect simulated orders, fills, ledger entries, deposits, and withdrawal requests.',
   },
 ];
 
 export const securityFeatures = [
   {
     icon: 'shield',
-    title: 'Multi-Layered Security Framework',
-    description: 'A comprehensive, defense-in-depth approach protecting every layer of the platform.',
+    title: 'Mode Safety Gates',
+    description: 'Global flags keep mode=paper, live_trading_enabled=false, deposits_enabled=false, and withdrawals_enabled=false.',
   },
   {
     icon: 'eye',
-    title: 'Regular Independent Reviews',
-    description: 'Ongoing third-party assessments ensure our systems meet evolving security standards.',
+    title: 'Operator Identity Checks',
+    description: 'Identity resolution binds to the authenticated JWT and rejects unauthorized role escalation.',
   },
   {
     icon: 'lock-keyhole',
-    title: 'Encrypted Cold Storage',
-    description: 'The majority of user funds are held in offline, encrypted cold storage wallets.',
+    title: 'No Real-Money Custody',
+    description: 'No payment processors, blockchain watchers, or private wallet keys are connected to this demo.',
   },
   {
     icon: 'fingerprint',
-    title: 'Advanced Authentication',
-    description: 'Multi-factor authentication and withdrawal safeguards keep your account secure.',
+    title: 'Minimal Data Storage',
+    description: 'Identity verification is inactive and no government IDs or sensitive documents are collected.',
   },
 ];
 
 export const navLinks = [
-  { label: 'Trading', href: '#markets' },
-  { label: 'Security', href: '#security' },
-  { label: 'Why Trust Us', href: '#trust' },
-  { label: 'Compliance', href: '#compliance' },
+  { label: 'Markets', href: '#markets' },
+  { label: 'Safety', href: '#security' },
+  { label: 'Architecture', href: '#trust' },
+  { label: 'Demo Info', href: '#compliance' },
 ];
 
 export const footerColumns = [
   {
-    title: 'Trading',
-    links: ['Spot Trading', 'Futures', 'Margin', 'OTC Desk'],
+    title: 'Simulation',
+    links: ['Paper Trading', 'Order Book', 'Ledger History', 'Market Metadata'],
   },
   {
-    title: 'Security',
-    links: ['Framework', 'Cold Storage', 'Audits', 'Insurance'],
+    title: 'Safeguards',
+    links: ['Paper Mode Gates', 'Row-Level Security', 'Fail-Closed Auth', 'Zero Real Custody'],
   },
   {
-    title: 'Company',
-    links: ['About Us', 'Careers', 'Press', 'Blog'],
+    title: 'Project',
+    links: ['Demo Overview', 'Architecture Notes', 'Test Suite', 'Audit Summary'],
   },
   {
     title: 'Support',
-    links: ['Help Center', 'API Docs', 'Status', 'Contact'],
+    links: ['FAQs', 'Authenticated Chat', 'Status Notes', 'Paper Disclaimer'],
   },
 ];

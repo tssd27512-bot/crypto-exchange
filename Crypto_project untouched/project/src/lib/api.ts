@@ -13,8 +13,12 @@
  *    sent from the client.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { supabase } from '@/lib/supabase';
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from '@/lib/supabaseEnv';
+import {
+  isSupabaseBackendConfigured,
+  supabase,
+  supabaseBackendError,
+  SUPABASE_NOT_CONFIGURED_CODE,
+} from '@/lib/supabase';
 
 // ---------------------------------------------------------------------------
 // units
@@ -108,6 +112,7 @@ const MISSING_BACKEND_CODES = new Set([
   'PGRST202', // function not found in schema cache
   'PGRST205', // table not found in schema cache
   'PGRST204', // column not found
+  SUPABASE_NOT_CONFIGURED_CODE,
 ]);
 
 function isMissingBackend(err: PostgrestLikeError): boolean {
@@ -166,12 +171,13 @@ export class BackendNotConfigured extends Error {
   }
 }
 
-export const backendConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+export const backendConfigured = isSupabaseBackendConfigured;
 
 function assertConfigured(): void {
   if (!backendConfigured) {
     throw new BackendNotConfigured(
-      'The exchange backend is not configured in this build (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are missing).',
+      supabaseBackendError ??
+        'The exchange backend is not configured in this build (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are missing or invalid).',
     );
   }
 }
@@ -267,7 +273,9 @@ export function useRealtimeTable(
         )
         .subscribe((s: string) => {
           if (s === 'SUBSCRIBED') setStatus('live');
-          else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT') setStatus('unavailable');
+          else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT' || s === 'CLOSED') {
+            setStatus('unavailable');
+          }
         });
     } catch {
       setStatus('unavailable');
@@ -427,8 +435,8 @@ export interface DepositRow {
 export interface DepositNetworkRow {
   asset_id: string;
   network: string;
-  enabled: boolean;
-  min_amount_units: Units;
+  deposit_enabled: boolean;
+  min_deposit_units: Units;
   required_confirmations: number;
   [key: string]: unknown;
 }
@@ -446,9 +454,12 @@ export interface DepositAddressRow {
 export interface WithdrawalNetworkRow {
   asset_id: string;
   network: string;
-  enabled: boolean;
-  min_amount_units: Units;
-  fee_units: Units;
+  withdrawal_enabled: boolean;
+  requires_memo?: boolean;
+  min_withdrawal_units: Units;
+  max_withdrawal_units: Units;
+  withdrawal_fee_flat_units: Units;
+  withdrawal_fee_rate_bps: number;
   [key: string]: unknown;
 }
 
@@ -611,10 +622,23 @@ export async function fetchSystemHealth(): Promise<SystemHealthRow[]> {
   return unwrap<SystemHealthRow[]>(await supabase.from('v_system_health').select('*'));
 }
 
-export async function fetchAppSettings(): Promise<{ mode: string; [key: string]: unknown } | null> {
+export interface AppSettingsRow {
+  mode: string;
+  paper_trading_enabled?: boolean;
+  live_trading_enabled?: boolean;
+  deposits_enabled?: boolean;
+  withdrawals_enabled?: boolean;
+  paper_deposits_enabled?: boolean;
+  paper_withdrawals_enabled?: boolean;
+  maintenance_mode?: boolean;
+  [key: string]: unknown;
+}
+
+export async function fetchAppSettings(): Promise<AppSettingsRow | null> {
+  assertConfigured();
   const res = await supabase.from('app_settings').select('*').limit(1).maybeSingle();
   if (res.error) throw res.error;
-  return (res.data as { mode: string } | null) ?? null;
+  return (res.data as AppSettingsRow | null) ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -701,7 +725,7 @@ export async function quoteWithdrawalFee(
   assetSymbol: string,
   network: string,
   amountUnits: bigint,
-): Promise<Record<string, unknown>> {
+): Promise<string | null> {
   assertConfigured();
   const res = await supabase.rpc('quote_withdrawal_fee', {
     p_asset_symbol: assetSymbol,
@@ -709,10 +733,78 @@ export async function quoteWithdrawalFee(
     p_amount_units: unitsParam(amountUnits),
   });
   if (res.error) throw res.error;
-  return (res.data ?? {}) as Record<string, unknown>;
+  if (res.data === null || res.data === undefined) return null;
+  if (typeof res.data === 'string' || typeof res.data === 'number' || typeof res.data === 'bigint') {
+    const text = String(res.data).trim();
+    return /^\d+$/.test(text) ? text : null;
+  }
+  return null;
+}
+
+export interface RequestWithdrawalArgs {
+  assetSymbol: string;
+  network: string;
+  amountUnits: bigint;
+  destinationAddress: string;
+  idempotencyKey?: string | null;
+}
+
+export interface RequestWithdrawalResult {
+  request_id: string;
+  request_status: string;
+  existing: boolean;
+}
+
+/**
+ * Paper-only client RPC (20261005100200): creates a simulated pending withdrawal
+ * request and immediately holds amount + fee inside the paper ledger.
+ * Server rejects live mode, disabled paper_withdrawals_enabled, maintenance,
+ * invalid networks, and unauthenticated callers.
+ */
+export async function requestPaperWithdrawal(
+  args: RequestWithdrawalArgs,
+): Promise<RequestWithdrawalResult> {
+  assertConfigured();
+  const res = await supabase.rpc('request_withdrawal', {
+    p_asset: args.assetSymbol,
+    p_network: args.network,
+    p_amount_units: unitsParam(args.amountUnits),
+    p_idempotency_key: args.idempotencyKey ?? null,
+    p_destination_address: args.destinationAddress,
+  });
+  if (res.error) throw res.error;
+  const rows = (Array.isArray(res.data) ? res.data : res.data ? [res.data] : []) as RequestWithdrawalResult[];
+  if (rows.length === 0 || !rows[0].request_id) {
+    throw new Error('The backend did not return a withdrawal request identifier.');
+  }
+  return rows[0];
+}
+
+export interface CancelWithdrawalResult {
+  request_id: string;
+  request_status: string;
+  released_units: Units;
+}
+
+/**
+ * Paper-only client RPC (20261005100200): cancels the caller's own still-pending
+ * withdrawal request and releases its hold back to available balance.
+ */
+export async function cancelMyWithdrawal(requestId: string): Promise<CancelWithdrawalResult> {
+  assertConfigured();
+  const res = await supabase.rpc('cancel_my_withdrawal', {
+    p_request_id: requestId,
+  });
+  if (res.error) throw res.error;
+  const rows = (Array.isArray(res.data) ? res.data : res.data ? [res.data] : []) as CancelWithdrawalResult[];
+  if (rows.length === 0 || !rows[0].request_id) {
+    throw new Error('The backend did not return a cancellation confirmation.');
+  }
+  return rows[0];
 }
 
 export async function fetchAppMode(): Promise<string | null> {
+  assertConfigured();
   const res = await supabase.rpc('app_mode');
   if (res.error) throw res.error;
   return typeof res.data === 'string' ? res.data : null;

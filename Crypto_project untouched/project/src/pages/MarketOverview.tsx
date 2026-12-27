@@ -5,14 +5,32 @@ import {
   fetchBestPrices,
   fetchMarketStats,
   fetchMarkets,
-  formatUnits,
   units,
   useQuery,
   type BestRow,
   type MarketRow,
   type MarketStatsRow,
 } from '@/lib/api';
+import {
+  computeMarketVolumeByQuote,
+  formatUnitsOrFallback,
+  type QuoteAggregationResult,
+} from '@/lib/precision';
 import { EmptyState, ErrorBlock, LoadingBlock, UnavailableBlock } from '@/components/DataState';
+import ReferencePanel from '@/components/marketData/ReferencePanel';
+
+function formatVolumeSummary(summary: QuoteAggregationResult): string {
+  if (summary.status === 'empty') return '0.00';
+  if (summary.status === 'single' && summary.totalUnits !== null && summary.quoteDecimals !== null && summary.quoteSymbol) {
+    return `${formatUnitsOrFallback(summary.totalUnits, summary.quoteDecimals, 2)} ${summary.quoteSymbol}`;
+  }
+  if (summary.status === 'mixed') {
+    return summary.totalsByQuote
+      .map((b) => `${formatUnitsOrFallback(b.totalUnits, b.quoteDecimals, 2)} ${b.quoteSymbol}`)
+      .join(' · ');
+  }
+  return 'Metadata missing';
+}
 
 export default function MarketOverview() {
   const markets = useQuery<MarketRow[]>('mo-markets', fetchMarkets);
@@ -43,7 +61,9 @@ export default function MarketOverview() {
       r.market.base_symbol.toLowerCase().includes(search.toLowerCase()),
   );
 
-  const totalVolume = statRows.reduce((sum, s) => sum + units(s.volume_quote_units), 0n);
+  const volumeReady = stats.state.status === 'ready' && markets.state.status === 'ready';
+  const volumeSummary = computeMarketVolumeByQuote(marketRows, statRows);
+
   const movers = statRows
     .map((s) => {
       const open = units(s.open_price_units);
@@ -53,9 +73,20 @@ export default function MarketOverview() {
     .filter((m) => m.change !== null) as { symbol: string; change: number }[];
   const top = movers.length > 0 ? movers.reduce((a, b) => (b.change > a.change ? b : a)) : null;
 
+  const volumeSub =
+    !volumeReady
+      ? 'Quote volume across markets'
+      : volumeSummary.status === 'missing_metadata'
+      ? `${volumeSummary.missingCount} market(s) missing decimal metadata`
+      : volumeSummary.status === 'mixed'
+      ? 'Grouped separately by quote asset'
+      : volumeSummary.status === 'single' && volumeSummary.quoteSymbol
+      ? `Total in ${volumeSummary.quoteSymbol} (paper book)`
+      : 'No 24h volume recorded';
+
   const statCards = [
     { label: 'Markets', value: markets.state.status === 'ready' ? String(marketRows.length) : '—', sub: 'Configured trading pairs', icon: BarChart3 },
-    { label: 'Volume (24h)', value: stats.state.status === 'ready' ? formatUnits(totalVolume, 6, 2) : '—', sub: 'Quote units, all markets', icon: LineChart },
+    { label: 'Volume (24h)', value: volumeReady ? formatVolumeSummary(volumeSummary) : '—', sub: volumeSub, icon: LineChart },
     { label: 'Top mover (24h)', value: top ? top.symbol : '—', sub: top ? `${top.change >= 0 ? '+' : ''}${top.change.toFixed(2)}%` : 'No trades in 24h', icon: TrendingUp },
   ];
 
@@ -70,7 +101,7 @@ export default function MarketOverview() {
 
   return (
     <DashboardLayout title="Market Overview">
-      <PageHeader title="Market Overview" subtitle="Prices and volume from the exchange's own order book" />
+      <PageHeader title="Market Overview" subtitle="Prices and volume from the exchange's simulated paper order book" />
 
       <div className="grid sm:grid-cols-3 gap-4 mb-6">
         {statCards.map((c) => (
@@ -81,11 +112,16 @@ export default function MarketOverview() {
                 <c.icon className="w-4 h-4 text-brand-600 dark:text-brand-400" />
               </div>
             </div>
-            <p className="text-2xl font-bold text-gray-900 dark:text-white">{c.value}</p>
+            <p className="text-2xl font-bold text-gray-900 dark:text-white break-words">{c.value}</p>
             <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">{c.sub}</p>
           </div>
         ))}
       </div>
+
+      <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
+        Exchange order-book prices below — from GlobalTradeVX&rsquo;s own order book and executed
+        trades. Not CoinGecko reference prices.
+      </p>
 
       <div className="rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 card-glow overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-6 pb-4">
@@ -157,7 +193,7 @@ export default function MarketOverview() {
                         </div>
                       </td>
                       <td className="px-6 py-3.5 text-right text-sm font-semibold text-gray-900 dark:text-white">
-                        {units(last) > 0n ? formatUnits(last, market.price_scale, 8) : 'No trades yet'}
+                        {units(last) > 0n ? formatUnitsOrFallback(last, market.price_scale, 8) : 'No trades yet'}
                       </td>
                       <td className="px-6 py-3.5 text-right">
                         {changePct === null ? (
@@ -171,7 +207,7 @@ export default function MarketOverview() {
                       </td>
                       <td className="px-6 py-3.5 text-right text-sm text-gray-600 dark:text-gray-300">
                         {units(s?.volume_quote_units) > 0n
-                          ? `${formatUnits(s?.volume_quote_units, market.quote_decimals, 2)} ${market.quote_symbol}`
+                          ? `${formatUnitsOrFallback(s?.volume_quote_units, market.quote_decimals, 2)} ${market.quote_symbol}`
                           : '—'}
                       </td>
                     </tr>
@@ -189,6 +225,8 @@ export default function MarketOverview() {
           </div>
         )}
       </div>
+
+      <ReferencePanel />
     </DashboardLayout>
   );
 }

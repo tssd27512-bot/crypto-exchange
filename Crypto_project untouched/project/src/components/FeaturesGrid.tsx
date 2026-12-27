@@ -20,15 +20,15 @@ export default function FeaturesGrid() {
       >
         <div className="text-center mb-12">
           <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white mb-3">
-            A Platform Built for Performance
+            Inside the Paper Exchange Demo
           </h2>
           <p className="text-gray-500 dark:text-gray-400 max-w-2xl mx-auto">
-            Everything you need to trade efficiently, with tools designed for serious traders.
+            Simulated trading infrastructure built with strict decimal precision and server-side safety gates.
           </p>
         </div>
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {features.map((feature, i) => {
+          {features.map((feature) => {
             const Icon = iconMap[feature.icon];
             return (
               <div

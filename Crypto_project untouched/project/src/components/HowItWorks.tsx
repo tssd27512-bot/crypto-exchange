@@ -20,10 +20,10 @@ export default function HowItWorks() {
       >
         <div className="text-center mb-12">
           <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white mb-3">
-            Start Trading in 4 Simple Steps
+            How the Paper Simulation Works
           </h2>
           <p className="text-gray-500 dark:text-gray-400 max-w-2xl mx-auto">
-            From sign-up to your first trade in minutes — no complexity, no friction.
+            Four steps to explore simulated balances, orders, and ledger records with no real funds.
           </p>
         </div>
 

@@ -144,9 +144,11 @@ directly by a browser.
 Because Supabase grants `ALL` on new tables in `public` to `anon`/`authenticated`/`service_role` by
 default, migration 5 explicitly **revokes first and re-grants the minimum** on every table.
 
-This is the opposite of the existing chat tables (`chat_conversations`/`chat_messages` are world-readable
-and world-writable with `USING (true)`) — that is acceptable for a public support widget but must never be
-copied into money tables. Public market data (the landing-page ticker) is therefore **not** exposed here:
+The chat tables follow the same rule since migration `20261005100210` (admin-chat hardening):
+unauthenticated visitor chat is retired, `anon` has no privilege on them, and `authenticated` may
+SELECT only its own rows (`user_id = auth.uid()`) or, for operators, rows covered by
+`support.read`. Writes go through SECURITY DEFINER RPCs that derive identity from `auth.uid()`
+server-side. Public market data (the landing-page ticker) is therefore **not** exposed here:
 it needs a sanitised read model served by an edge function with the service role (see §7).
 
 Identity is always `auth.users.id`, taken from the verified JWT server-side. A client-supplied user id is
@@ -223,8 +225,9 @@ the UI must never receive counterparty identity.
    the deposits layer can reuse the same gate trigger. No cron/worker, no `pg_cron` job is created here.
 8. **Views need PostgreSQL 15+** (`security_invoker`). Supabase runs 15+; the check is isolated to
    migration 6 so the tables apply regardless.
-9. **Not touched:** the `dist/` bundle, the frontend, `admin-chat`, `chat_*`, `admin_users`, and the
-   existing 5 migrations.
+9. **Not touched by the exchange migrations:** the `dist/` bundle, the frontend, `chat_*`,
+   `admin_users`, and the existing 5 migrations. (A later, separate migration,
+   `20261005100210_admin_chat_jwt_hardening`, hardens exactly those chat/admin objects.)
 10. **SQL detail to confirm:** fractional amounts round into `numeric(38,0)` instead of being rejected
     (see section 2). Switching to plain `numeric` plus `CHECK (x = trunc(x))` would make the database loud
     about decimals; it costs the typmod's clear intent. Flagged for the lead, not changed.
@@ -747,10 +750,10 @@ DB layer only: no edge function, no frontend, nothing deployed.
 
 ### Operator identity — how a production request says WHO it is
 
-Operators are rows in the existing `admin_users` table (the table the admin-chat edge function
-already logs in against), extended with `operator_role`, `auth_user_id`, `is_active`,
-`display_name`, `updated_at`. `username`/`password_hash` are untouched, so `verify_password` /
-`update_admin_password` keep working.
+Operators are rows in the existing `admin_users` table, extended with `operator_role`,
+`auth_user_id`, `is_active`, `display_name`, `updated_at`. (Originally `username`/`password_hash`
+stayed untouched so the legacy password login kept working; migration
+`20261005100210_admin_chat_jwt_hardening` retires that login — see the hardening section below.)
 
 `resolve_operator(p_operator_id)` is the single place identity is decided. Two paths:
 
@@ -765,11 +768,11 @@ already logs in against), extended with `operator_role`, `auth_user_id`, `is_act
    is only honoured on this path, so a signed-in customer cannot spoof it with a `set_config` of
    their own.
 
-The edge function that verifies an admin login and then calls these RPCs with the service key is
-**not** part of this step. When it is written it must call `set_config('gtvx.operator_id', <id>,
-true)` (or pass `p_operator_id`) after its own session check. The parked
-`feat/admin-auth-hardening` branch (signed admin tokens, rate limiting) should feed path 2 and
-needs no change here.
+There is no edge function in the hardened design: the browser calls the RPCs directly under the
+caller's JWT (path 1), so no `gtvx.operator_id` GUC is ever set by the frontend. Path 2 remains
+only for trusted server-side callers. The previously parked `feat/admin-auth-hardening` branch
+(per-session signed tokens) was inspected read-only and superseded by this JWT design; it is left
+untouched.
 
 `assert_operator(action, p_operator_id)` is the guard every admin function starts with: resolve,
 check the matrix, refuse a deactivated operator, then stamp `gtvx.actor_role = 'operator'` and
@@ -931,21 +934,27 @@ identical to PR #7, no second identity mechanism).
 `admin_support_reply(conversation_id, content)`, `admin_support_set_status(conversation_id, open|closed)`.
 
 They read and write `chat_conversations` / `chat_messages` — the tables the original live-chat
-migration created for the visitor widget and the `admin-chat` edge function. Actions are audited as
+migration created. Actions are audited as
 `admin.support.conversations_listed`, `admin.support.conversation_read`,
 `admin.support.replied`, `admin.support.status_changed`.
 
-- A reply is a `chat_messages` row with `sender = 'agent'`, so the visitor sees it through the
-  existing widget; a closed conversation refuses a reply until it is reopened.
-- Only additive indexes are added to the two chat tables. **No column, constraint, grant or policy
-  on them is touched.**
+- A reply is a `chat_messages` row with `sender = 'agent'`, so the conversation owner sees it in
+  the dashboard support widget; a closed conversation refuses a reply until it is reopened.
 
-**PARKED OWNER DECISION (flagged, not fixed):** `chat_conversations` and `chat_messages` are still
-world-readable and world-writable by `anon` and `authenticated` (3 + 2 policies, `USING (true)`).
-That is the original design, it is a live privacy hole (any visitor can read every conversation),
-and closing it changes the visitor widget's contract — so this migration leaves it exactly as it is
-and the tests assert it is *unchanged* (policy counts 3/2, anon still reads the thread). It needs an
-owner decision plus a widget change; it is not something to slip into a DB-only PR.
+**Hardened by migration `20261005100210_admin_chat_jwt_hardening`** (the previously parked
+decision above is closed there; the historical migrations creating that design are unchanged):
+
+- `chat_conversations.user_id` (FK to `auth.users`) binds each conversation to its authenticated
+  owner; legacy NULL-owner rows are operator-only.
+- `anon` has no table privilege and no RPC EXECUTE (unauthenticated visitor chat retired).
+  `authenticated` has SELECT only under one own-or-operator policy per table; no direct
+  client INSERT/UPDATE/DELETE path exists.
+- Customers write via `start_support_conversation()` / `post_support_message()` (identity from
+  `auth.uid()`, `sender` forced); operators write only via the `admin_*` RPCs above.
+- The four support RPCs are EXECUTE-granted ONLY to `authenticated` (PUBLIC, `anon`, `service_role`
+  revoked); `assert_operator` inside each enforces `support.read` / `support.write` independently.
+  The legacy documented-credential login, `verify_password`/`update_admin_password`, the shared
+  static admin token, and the Edge Function proxy are retired — see `supabase/OPERATOR_BOOTSTRAP.md`.
 
 ### Notifications
 
@@ -1061,7 +1070,7 @@ weakened or removed.
   be "fixed" in the UI.
 - No market maker and no fabricated depth.
 - No alerting engine, no paging, no escalation policy.
-- User-side chat RLS is untouched — the parked privacy decision above.
+- User-side chat RLS is hardened by `20261005100210` (own-or-operator; see above).
 - No money-path function is re-created and no admin function can create customer money (static probe
   over `pg_proc.prosrc`, plus the post-suite ledger/balance reconciliation checks).
 
@@ -1091,7 +1100,7 @@ has RLS disabled — an unpublished-RLS table would broadcast every row change t
 | `deposits` | status transitions | the depositor |
 | `withdrawal_requests` | status transitions | the requester |
 | `notifications` | INSERT of own rows + broadcasts (`user_id IS NULL`) | own rows for everyone; broadcasts to all signed-in users |
-| `chat_conversations` / `chat_messages` | support chat created/updated, new message | the visitor widget path (user-side chat RLS unchanged — parked owner decision) |
+| `chat_conversations` / `chat_messages` | support chat created/updated, new message | the conversation owner (`user_id = auth.uid()`) and `support.read` operators (hardened by `20261005100210`) |
 
 `security_audit_log` is **deliberately NOT published**: it is operator-only and names subjects,
 actors and IPs. Admin risk/security alerts stay pull-based on `v_admin_alerts`. Publishing the audit

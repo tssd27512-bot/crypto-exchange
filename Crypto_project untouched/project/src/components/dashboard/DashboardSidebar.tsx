@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import {
   Sparkles, LayoutDashboard, Wallet, ArrowDownToLine,
@@ -10,7 +10,6 @@ import { useAuth } from '@/hooks/useAuth';
 import {
   fetchMyNotifications,
   markNotificationRead,
-  toApiFailure,
   useQuery,
   useRealtimeTable,
   type NotificationRow,
@@ -151,7 +150,7 @@ export default function DashboardSidebar({ collapsed, mobileOpen, onCloseMobile 
                     <p className="text-xs text-gray-500 dark:text-gray-400">
                       {notifications.state.status === 'unavailable'
                         ? 'Notifications are not available yet — the exchange backend has not been deployed to this project.'
-                        : toApiFailure(notifications.state.failure).message}
+                        : notifications.state.failure.message}
                     </p>
                   </div>
                 )}

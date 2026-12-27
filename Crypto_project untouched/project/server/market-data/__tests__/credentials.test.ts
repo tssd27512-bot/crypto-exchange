@@ -7,10 +7,10 @@
  * message or redacted config ever contains the key.
  */
 import { describe, expect, it } from 'vitest';
-import { readMarketDataConfig, redactConfig } from '../config';
-import { createMarketDataProvider } from '../index';
-import { COINGECKO_ASSET_IDS } from '../assets';
-import { RecordingSleeper, StubClock, StubTransport, jsonResponse } from '../testing/stubs';
+import { readMarketDataConfig, redactConfig } from '../config.ts';
+import { createMarketDataProvider } from '../index.ts';
+import { COINGECKO_ASSET_IDS } from '../assets.ts';
+import { RecordingSleeper, StubClock, StubTransport, jsonResponse } from '../testing/stubs.ts';
 
 const KEY = 'secret-test-key-do-not-log-1234';
 

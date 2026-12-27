@@ -29,6 +29,7 @@ import {
   type QueryResult,
 } from '@/lib/api';
 import { EmptyState, ErrorBlock, InfoNote, LoadingBlock, UnavailableBlock } from '@/components/DataState';
+import { formatUnitsOrFallback } from '@/lib/precision';
 
 export default function Trade() {
   const markets = useQuery<MarketRow[]>('trade-markets', fetchMarkets);
@@ -38,7 +39,10 @@ export default function Trade() {
   const orders = useQuery<OrderRow[]>('trade-orders', fetchMyOrders);
 
   const [marketSymbol, setMarketSymbol] = useState<string | null>(null);
-  const marketRows = markets.state.status === 'ready' ? markets.state.data : [];
+  const marketRows = useMemo(
+    () => (markets.state.status === 'ready' ? markets.state.data : []),
+    [markets.state],
+  );
   const selected = useMemo(
     () => marketRows.find((m) => m.market_symbol === marketSymbol) ?? marketRows[0] ?? null,
     [marketRows, marketSymbol],
@@ -49,9 +53,13 @@ export default function Trade() {
     () => fetchOrderBook(selected?.market_id ?? null),
   );
 
-  useRealtimeTable('orders', { onChange: depth.reload, enabled: Boolean(selected) });
+  useRealtimeTable('orders', {
+    onChange: () => {
+      orders.reload();
+      if (selected) depth.reload();
+    },
+  });
   useRealtimeTable('trades', { onChange: depth.reload, enabled: Boolean(selected) });
-  useRealtimeTable('orders', { onChange: orders.reload });
   useRealtimeTable('balances', { onChange: balances.reload });
 
   return (
@@ -100,7 +108,7 @@ export default function Trade() {
             {selected && (
               <OrderBookPanel market={selected} depth={depth} />
             )}
-            <MyOrders orders={orders} market={selected} onChanged={() => { orders.reload(); depth.reload(); balances.reload(); }} />
+            <MyOrders orders={orders} markets={marketRows} onChanged={() => { orders.reload(); depth.reload(); balances.reload(); }} />
             <InfoNote>
               Orders are placed against this exchange's own matching engine, in the environment shown by
               the account badge (paper while the exchange is in paper mode). No order is routed to any
@@ -274,7 +282,6 @@ function OrderForm({
   };
 
   if (result) {
-    const filled = units(result.filled_qty_units);
     const rejected = result.status === 'rejected';
     return (
       <div className="rounded-2xl bg-white dark:bg-surface-dark-2 border border-gray-200 dark:border-white/5 card-glow p-6 text-center">
@@ -606,11 +613,11 @@ function DepthLine({ row, market }: { row: DepthRow; market: MarketRow }) {
 
 function MyOrders({
   orders,
-  market,
+  markets,
   onChanged,
 }: {
   orders: QueryResult<OrderRow[]>;
-  market: MarketRow | null;
+  markets: MarketRow[];
   onChanged: () => void;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -618,6 +625,7 @@ function MyOrders({
 
   const rows = orders.state.status === 'ready' ? orders.state.data : [];
   const open = rows.filter((o) => o.status === 'new' || o.status === 'partially_filled');
+  const marketById = useMemo(() => new Map(markets.map((m) => [m.market_id, m])), [markets]);
 
   const cancel = async (id: string) => {
     setBusyId(id);
@@ -654,24 +662,31 @@ function MyOrders({
         <EmptyState title="No open orders" description="Orders you place that rest in the book appear here." compact />
       ) : (
         <div className="space-y-2">
-          {open.map((o) => (
-            <div
-              key={o.id}
-              className="flex items-center justify-between gap-3 rounded-xl bg-gray-50 dark:bg-surface-dark-3 border border-gray-100 dark:border-white/5 px-3 py-2.5"
-            >
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-gray-900 dark:text-white">
-                  <span className={o.side === 'buy' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}>
-                    {o.side.toUpperCase()}
-                  </span>{' '}
-                  {formatUnits(o.qty_units, market?.base_decimals ?? 8, 8)} @{' '}
-                  {o.price_units ? formatUnits(o.price_units, market?.price_scale ?? 8, 8) : 'market'}
-                </p>
-                <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                  {o.status} · filled {formatUnits(o.filled_qty_units, market?.base_decimals ?? 8, 8)} ·{' '}
-                  {new Date(o.created_at).toLocaleString()}
-                </p>
-              </div>
+          {open.map((o) => {
+            const orderMarket = marketById.get(o.market_id) ?? null;
+            const qtyDisplay = formatUnitsOrFallback(o.qty_units, orderMarket?.base_decimals, 8);
+            const priceDisplay = o.price_units
+              ? formatUnitsOrFallback(o.price_units, orderMarket?.price_scale, 8)
+              : 'market';
+            const filledDisplay = formatUnitsOrFallback(o.filled_qty_units, orderMarket?.base_decimals, 8);
+            return (
+              <div
+                key={o.id}
+                className="flex items-center justify-between gap-3 rounded-xl bg-gray-50 dark:bg-surface-dark-3 border border-gray-100 dark:border-white/5 px-3 py-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-gray-900 dark:text-white">
+                    <span className={o.side === 'buy' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}>
+                      {o.side.toUpperCase()}
+                    </span>{' '}
+                    {qtyDisplay} {orderMarket?.base_symbol ?? ''} @ {priceDisplay}
+                  </p>
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                    {orderMarket ? `${orderMarket.market_symbol} · ` : 'market metadata missing · '}
+                    {o.status} · filled {filledDisplay} ·{' '}
+                    {new Date(o.created_at).toLocaleString()}
+                  </p>
+                </div>
               <button
                 onClick={() => cancel(o.id)}
                 disabled={busyId === o.id}
@@ -681,7 +696,8 @@ function MyOrders({
                 Cancel
               </button>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
       <p className="mt-3 flex items-start gap-1.5 text-[11px] text-gray-400 dark:text-gray-500">

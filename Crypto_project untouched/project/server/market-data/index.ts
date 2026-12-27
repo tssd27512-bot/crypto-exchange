@@ -7,15 +7,15 @@
  * key the CoinGecko provider still makes zero calls and reports
  * `not_configured` for everything.
  */
-import { readMarketDataConfig } from './config';
-import type { EnvLike, MarketDataConfig } from './config';
-import { CoinGeckoProvider } from './coingeckoProvider';
-import type { Clock, Sleeper } from './clock';
-import { NoneProvider } from './noneProvider';
-import type { RateLimiter } from './rateLimit';
-import { HttpTransport } from './transport';
-import type { Transport } from './transport';
-import type { MarketDataProvider } from './types';
+import { readMarketDataConfig } from './config.ts';
+import type { EnvLike, MarketDataConfig } from './config.ts';
+import { CoinGeckoProvider } from './coingeckoProvider.ts';
+import type { Clock, Sleeper } from './clock.ts';
+import { NoneProvider } from './noneProvider.ts';
+import type { RateLimiter } from './rateLimit.ts';
+import { HttpTransport } from './transport.ts';
+import type { Transport } from './transport.ts';
+import type { MarketDataProvider } from './types.ts';
 
 export interface ProviderFactoryDeps {
   transport?: Transport;
@@ -55,15 +55,15 @@ export function createMarketDataProvider(
   };
 }
 
-export * from './types';
-export * from './config';
-export { COINGECKO_ATTRIBUTION, COINGECKO_ATTRIBUTION_NOTE } from './attribution';
-export { SUPPORTED_ASSETS, HISTORICAL_RANGES, isSupportedAsset, isHistoricalRange } from './types';
-export { CoinGeckoProvider } from './coingeckoProvider';
-export { NoneProvider } from './noneProvider';
-export { CoinGeckoRestClient } from './restClient';
-export { TtlCache } from './cache';
-export { RateLimiter, TokenBucket, ConcurrencyLimiter } from './rateLimit';
-export { HttpTransport } from './transport';
-export type { Transport, HttpRequest, HttpResponse } from './transport';
-export { WebSocketLiveFeed, LIVE_CAPABILITIES, liveCapabilityFor } from './liveFeed';
+export * from './types.ts';
+export * from './config.ts';
+export { COINGECKO_ATTRIBUTION, COINGECKO_ATTRIBUTION_NOTE } from './attribution.ts';
+export { SUPPORTED_ASSETS, HISTORICAL_RANGES, isSupportedAsset, isHistoricalRange } from './types.ts';
+export { CoinGeckoProvider } from './coingeckoProvider.ts';
+export { NoneProvider } from './noneProvider.ts';
+export { CoinGeckoRestClient } from './restClient.ts';
+export { TtlCache } from './cache.ts';
+export { RateLimiter, TokenBucket, ConcurrencyLimiter } from './rateLimit.ts';
+export { HttpTransport } from './transport.ts';
+export type { Transport, HttpRequest, HttpResponse } from './transport.ts';
+export { WebSocketLiveFeed, LIVE_CAPABILITIES, liveCapabilityFor } from './liveFeed.ts';

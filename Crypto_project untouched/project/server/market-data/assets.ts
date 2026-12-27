@@ -2,7 +2,7 @@
  * Asset and range mapping for the CoinGecko adapter. BTC/ETH/USDT/SOL only —
  * anything else is rejected before a request is built.
  */
-import type { Asset, HistoricalRange } from './types';
+import type { Asset, HistoricalRange } from './types.ts';
 
 export const COINGECKO_ASSET_IDS: Readonly<Record<Asset, string>> = {
   BTC: 'bitcoin',

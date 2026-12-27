@@ -18,7 +18,7 @@ export default function Footer() {
               </span>
             </a>
             <p className="text-sm text-gray-500 leading-relaxed mb-4">
-              A professional-grade cryptocurrency trading platform for traders worldwide.
+              A paper-trading demonstration interface — no real funds, payments, or live execution.
             </p>
             {/* Social icons */}
             <div className="flex gap-3">

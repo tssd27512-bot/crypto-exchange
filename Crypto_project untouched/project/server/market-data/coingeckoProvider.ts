@@ -10,17 +10,17 @@
  *   configured             -> cached REST reads, rate limited, retries with backoff
  *   live subscription      -> `unsupported_live` (no stream is contracted; see liveFeed.ts)
  */
-import { COINGECKO_ATTRIBUTION } from './attribution';
-import type { Clock, Sleeper } from './clock';
-import { systemClock } from './clock';
-import type { MarketDataConfig } from './config';
-import { TtlCache } from './cache';
-import type { LiveCapability } from './liveFeed';
-import { liveCapabilityFor } from './liveFeed';
-import { CoinGeckoRestClient } from './restClient';
-import type { RawHistoricalSeries, RawReferencePrice } from './restClient';
-import type { RateLimiter } from './rateLimit';
-import type { Transport } from './transport';
+import { COINGECKO_ATTRIBUTION } from './attribution.ts';
+import type { Clock, Sleeper } from './clock.ts';
+import { systemClock } from './clock.ts';
+import type { MarketDataConfig } from './config.ts';
+import { TtlCache } from './cache.ts';
+import type { LiveCapability } from './liveFeed.ts';
+import { liveCapabilityFor } from './liveFeed.ts';
+import { CoinGeckoRestClient } from './restClient.ts';
+import type { RawHistoricalSeries, RawReferencePrice } from './restClient.ts';
+import type { RateLimiter } from './rateLimit.ts';
+import type { Transport } from './transport.ts';
 import type {
   Asset,
   Attribution,
@@ -31,8 +31,8 @@ import type {
   MarketDataProvider,
   ReferencePrice,
   Result,
-} from './types';
-import { err, isHistoricalRange, isSupportedAsset, ok } from './types';
+} from './types.ts';
+import { err, isHistoricalRange, isSupportedAsset, ok } from './types.ts';
 
 export interface CoinGeckoProviderDeps {
   config: MarketDataConfig;
@@ -175,6 +175,7 @@ export class CoinGeckoProvider implements MarketDataProvider {
    * fabricating a stream. The skeleton in ./liveFeed.ts is ready for a real one.
    */
   subscribeLive(asset: Asset, _onTick: (tick: LiveTick) => void): Result<LiveSubscription> {
+    void _onTick; // the live sink is unused: no stream is offered
     if (!isSupportedAsset(asset)) {
       return err<LiveSubscription>('unsupported_asset', `${String(asset)} is not a supported asset.`);
     }

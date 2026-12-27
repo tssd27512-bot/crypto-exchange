@@ -9,7 +9,7 @@
  * never any `VITE_*` variable: a VITE_ variable is inlined into the client
  * bundle, so reading one here would publish the key to every visitor.
  */
-import type { ProviderName } from './types';
+import type { ProviderName } from './types.ts';
 
 export type EnvLike = Record<string, string | undefined>;
 

@@ -20,10 +20,11 @@ export default function TrustSection() {
       >
         <div className="text-center mb-12">
           <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white mb-3">
-            Why Traders Trust GlobalTradeVX
+            Where the Platform Stands Today
           </h2>
           <p className="text-gray-500 dark:text-gray-400 max-w-2xl mx-auto">
-            Built on a foundation of security, transparency, and performance.
+            Plain status of the security, community, funds and fee work — nothing is
+            claimed here before it is true.
           </p>
         </div>
 

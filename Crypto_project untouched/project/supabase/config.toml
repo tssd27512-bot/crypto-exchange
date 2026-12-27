@@ -1,2 +1,5 @@
-[functions.admin-chat]
-verify_jwt = false
+# Legacy admin-chat is retired.
+# Customer and operator chat use authenticated Supabase JWTs and database RPCs.
+
+[functions.market-data-reference]
+verify_jwt = true

@@ -1,167 +1,219 @@
+/**
+ * Authenticated customer support chat (admin-chat hardening).
+ *
+ * Support conversations belong to the signed-in user: identity is always
+ * `auth.uid()` taken from the session JWT by the database RPCs — never a
+ * client-generated visitor id. Opening the widget calls
+ * `start_support_conversation()` (find-or-create own open conversation,
+ * server-side welcome message) and sends go through
+ * `post_support_message()` (ownership-checked, sender forced to 'visitor').
+ * Reads use the chat tables directly, which RLS scopes to the owner; other
+ * customers' conversations are invisible here and over Realtime.
+ */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { MessageCircle, X, Send, User } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
+import { backendConfigured } from '@/lib/api';
 
-interface ChatMessage {
-  id: string;
-  conversation_id: string;
-  sender: 'visitor' | 'agent';
-  content: string;
-  created_at: string;
-}
+import {
+  createChannelReconnectTracker,
+  mergeRealtimeMessage,
+  type AdminChatMessage,
+} from '@/lib/adminChatLogic';
 
-function getOrCreateVisitorId(): string {
-  const KEY = 'gtvx_visitor_id';
-  let id = localStorage.getItem(KEY);
-  if (!id) {
-    id = `v_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    localStorage.setItem(KEY, id);
-  }
-  return id;
-}
+type ChatMessage = AdminChatMessage;
 
-function getOrCreateVisitorName(): string {
-  const KEY = 'gtvx_visitor_name';
-  let name = localStorage.getItem(KEY);
-  if (!name) {
-    const num = Math.floor(Math.random() * 9000 + 1000);
-    name = `Guest${num}`;
-    localStorage.setItem(KEY, name);
-  }
-  return name;
-}
+type StartResult = { conversation_id: string; created: boolean };
 
 export default function SupportChat() {
+  const { session } = useAuth();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [agentOnline, setAgentOnline] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const visitorId = useRef(getOrCreateVisitorId());
-  const visitorName = useRef(getOrCreateVisitorName());
+  const mountedRef = useRef(true);
+  const activeConvIdRef = useRef<string | null>(null);
+
+  activeConvIdRef.current = conversationId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
 
-  // Load or create conversation when chat opens
-  useEffect(() => {
-    if (!open || conversationId) return;
+  const loadThreadMessages = useCallback(async (targetConvId: string) => {
+    if (!backendConfigured) return;
+    try {
+      const { data: msgs, error: msgsError } = await supabase
+        .from('chat_messages')
+        .select('*')
+        .eq('conversation_id', targetConvId)
+        .order('created_at', { ascending: true });
+      if (!mountedRef.current || activeConvIdRef.current !== targetConvId) return;
+      if (msgsError) {
+        setError('Messages could not be loaded.');
+      } else if (msgs) {
+        setMessages(msgs as ChatMessage[]);
+      }
+    } catch {
+      if (mountedRef.current && activeConvIdRef.current === targetConvId) {
+        setError('Messages could not be loaded.');
+      }
+    }
+  }, []);
 
+  // Clear local chat state when the session ends so nothing lingers across accounts.
+  useEffect(() => {
+    if (!session) {
+      activeConvIdRef.current = null;
+      setConversationId(null);
+      setMessages([]);
+      setInput('');
+      setError(null);
+      setOpen(false);
+    }
+  }, [session]);
+
+  // Load or create the signed-in user's conversation when chat opens.
+  useEffect(() => {
+    if (!open || conversationId || !session || !backendConfigured) return;
+
+    let cancelled = false;
     (async () => {
       setLoading(true);
-      // Check if conversation exists for this visitor
-      const { data: existing } = await supabase
-        .from('chat_conversations')
-        .select('id, status')
-        .eq('visitor_id', visitorId.current)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      setError(null);
+      try {
+        const { data, error: startError } = await supabase.rpc('start_support_conversation');
+        if (cancelled) return;
+        if (startError || !data) {
+          setError(
+            startError
+              ? 'Support chat is not available yet. Please try again later.'
+              : 'Support chat could not be started.',
+          );
+          return;
+        }
+        const result = data as StartResult;
+        const convId = result.conversation_id;
+        activeConvIdRef.current = convId;
+        setConversationId(convId);
 
-      if (existing && existing.status === 'open') {
-        setConversationId(existing.id);
-        // Load messages
-        const { data: msgs } = await supabase
+        const { data: msgs, error: msgsError } = await supabase
           .from('chat_messages')
           .select('*')
-          .eq('conversation_id', existing.id)
+          .eq('conversation_id', convId)
           .order('created_at', { ascending: true });
-        if (msgs) setMessages(msgs as ChatMessage[]);
-      } else {
-        // Create new conversation
-        const { data: conv, error } = await supabase
-          .from('chat_conversations')
-          .insert({
-            visitor_id: visitorId.current,
-            visitor_name: visitorName.current,
-            status: 'open',
-          })
-          .select('id')
-          .single();
-
-        if (!error && conv) {
-          setConversationId(conv.id);
-          // Add welcome message
-          await supabase.from('chat_messages').insert({
-            conversation_id: conv.id,
-            sender: 'agent',
-            content: `Welcome to GlobalTradeVX! I'm a real support agent. How can I help you today?`,
-          });
+        if (cancelled || activeConvIdRef.current !== convId) return;
+        if (msgsError) {
+          setError('Messages could not be loaded.');
+        } else if (msgs) {
+          setMessages(msgs as ChatMessage[]);
         }
+      } catch {
+        if (!cancelled) setError('Support chat is not available yet. Please try again later.');
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      setLoading(false);
     })();
-  }, [open, conversationId]);
 
-  // Subscribe to new messages via realtime
+    return () => {
+      cancelled = true;
+    };
+  }, [open, conversationId, session]);
+
+  // Subscribe to new messages via realtime (RLS-scoped to this owner) with reconnect catch-up.
   useEffect(() => {
-    if (!conversationId) return;
+    if (!conversationId || !backendConfigured) return;
+    const subscribedConvId = conversationId;
+    const tracker = createChannelReconnectTracker({
+      onReconnect: () => {
+        if (mountedRef.current && activeConvIdRef.current === subscribedConvId) {
+          void loadThreadMessages(subscribedConvId);
+        }
+      },
+    });
 
     const channel = supabase
-      .channel(`chat:${conversationId}`)
+      .channel(`chat:${subscribedConvId}`)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
           table: 'chat_messages',
-          filter: `conversation_id=eq.${conversationId}`,
+          filter: `conversation_id=eq.${subscribedConvId}`,
         },
         (payload) => {
-          const newMsg = payload.new as ChatMessage;
-          setMessages((prev) => {
-            if (prev.some((m) => m.id === newMsg.id)) return prev;
-            return [...prev, newMsg];
-          });
-        }
+          if (!mountedRef.current || activeConvIdRef.current !== subscribedConvId) return;
+          setMessages((prev) => mergeRealtimeMessage(prev, subscribedConvId, payload.new));
+        },
       )
-      .subscribe();
+      .subscribe((status: string) => {
+        tracker.handleStatus(status);
+      });
 
     return () => {
-      supabase.removeChannel(channel);
+      tracker.stop();
+      void supabase.removeChannel(channel);
     };
-  }, [conversationId]);
+  }, [conversationId, loadThreadMessages]);
 
-  // Auto-scroll on new messages
   useEffect(() => {
     scrollToBottom();
   }, [messages, scrollToBottom]);
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || !conversationId) return;
+    const targetConvId = conversationId;
+    if (!input.trim() || !targetConvId || !backendConfigured) return;
 
     const content = input.trim();
     setInput('');
+    setError(null);
 
-    // Optimistic: add message immediately
+    // Optimistic: add message immediately; replaced when Realtime confirms or rolled back on error.
     const tempId = `temp_${Date.now()}`;
     setMessages((prev) => [
       ...prev,
       {
         id: tempId,
-        conversation_id: conversationId,
+        conversation_id: targetConvId,
         sender: 'visitor',
         content,
         created_at: new Date().toISOString(),
       },
     ]);
 
-    await supabase.from('chat_messages').insert({
-      conversation_id: conversationId,
-      sender: 'visitor',
-      content,
-    });
-
-    // Bump conversation updated_at
-    await supabase
-      .from('chat_conversations')
-      .update({ updated_at: new Date().toISOString() })
-      .eq('id', conversationId);
+    try {
+      const { error: sendError } = await supabase.rpc('post_support_message', {
+        p_conversation_id: targetConvId,
+        p_content: content,
+      });
+      if (sendError && mountedRef.current && activeConvIdRef.current === targetConvId) {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setError('Your message could not be sent. Please try again.');
+      }
+    } catch {
+      if (mountedRef.current && activeConvIdRef.current === targetConvId) {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setError('Your message could not be sent. Please try again.');
+      }
+    }
   };
+
+  // Support chat is bound to the signed-in account; signed-out visitors use
+  // the FAQ page instead (unauthenticated visitor chat was retired).
+  if (!session) return null;
 
   return (
     <>
@@ -183,10 +235,10 @@ export default function SupportChat() {
               <User className="w-5 h-5 text-white" />
             </div>
             <div>
-              <div className="text-sm font-semibold text-white">Live Support — Chat with a real person</div>
+              <div className="text-sm font-semibold text-white">Customer Support</div>
               <div className="text-xs text-brand-100 flex items-center gap-1.5 mt-0.5">
-                <span className={`w-2 h-2 rounded-full ${agentOnline ? 'bg-green-400' : 'bg-gray-400'}`} />
-                {agentOnline ? 'Agent online' : 'Agent offline'}
+                <span className={`w-2 h-2 rounded-full ${backendConfigured ? 'bg-amber-300' : 'bg-gray-400'}`} />
+                {backendConfigured ? 'Authenticated support chat' : 'Support unavailable'}
               </div>
             </div>
           </div>
@@ -198,10 +250,13 @@ export default function SupportChat() {
                 <div className="w-6 h-6 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
               </div>
             )}
-            {!loading && messages.length === 0 && (
+            {!loading && messages.length === 0 && !error && (
               <p className="text-xs text-gray-400 dark:text-gray-600 text-center py-4">
                 Start typing to chat with a support agent.
               </p>
+            )}
+            {error && (
+              <p className="text-xs text-red-500 dark:text-red-400 text-center py-4">{error}</p>
             )}
             {messages.map((msg) => (
               <div
@@ -230,12 +285,12 @@ export default function SupportChat() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Type a message..."
-                disabled={!conversationId}
+                disabled={!conversationId || !backendConfigured}
                 className="flex-1 bg-transparent text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none"
               />
               <button
                 type="submit"
-                disabled={!input.trim() || !conversationId}
+                disabled={!input.trim() || !conversationId || !backendConfigured}
                 className="p-1.5 text-brand-600 dark:text-brand-400 disabled:opacity-40 hover:text-brand-700 dark:hover:text-brand-300 transition-colors"
               >
                 <Send className="w-4 h-4" />
