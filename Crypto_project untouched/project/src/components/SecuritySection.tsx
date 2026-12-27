@@ -28,13 +28,12 @@ export default function SecuritySection() {
               <span className="text-xs font-medium text-brand-700 dark:text-brand-300">Security First</span>
             </div>
             <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white mb-5 leading-tight">
-              Security You Can{' '}
-              <span className="text-gradient">Rely On</span>
+              Security Work in Progress
             </h2>
             <p className="text-gray-600 dark:text-gray-400 mb-6 leading-relaxed">
-              This paper-trading demo enforces database-level safety gates, row-level security,
-              fail-closed authentication handling, and strict operator permission checks. No real
-              funds, payment processors, or identity documents are handled.
+              The security work is still under way. No independent audit has been
+              completed, cold storage is not implemented and no customer funds are
+              held, so none of it is presented here as a finished guarantee.
             </p>
             <a
               href="#"

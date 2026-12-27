@@ -5,14 +5,17 @@
  * request. This is what runs unless the operator opts in.
  */
 import type {
+  Asset,
   Attribution,
+  HistoricalRange,
   HistoricalSeries,
   LiveSubscription,
+  LiveTick,
   MarketDataProvider,
   ReferencePrice,
   Result,
-} from './types';
-import { err } from './types';
+} from './types.ts';
+import { err } from './types.ts';
 
 export class NoneProvider implements MarketDataProvider {
   readonly name = 'none' as const;
@@ -24,15 +27,20 @@ export class NoneProvider implements MarketDataProvider {
     return false;
   }
 
-  async getReferencePrice(): Promise<Result<ReferencePrice>> {
+  async getReferencePrice(asset: Asset): Promise<Result<ReferencePrice>> {
+    void asset; // nothing is fetched: the provider is disabled
     return err<ReferencePrice>('not_configured', this.reason);
   }
 
-  async getHistorical(): Promise<Result<HistoricalSeries>> {
+  async getHistorical(asset: Asset, range: HistoricalRange): Promise<Result<HistoricalSeries>> {
+    void asset;
+    void range; // nothing is fetched: the provider is disabled
     return err<HistoricalSeries>('not_configured', this.reason);
   }
 
-  subscribeLive(): Result<LiveSubscription> {
+  subscribeLive(asset: Asset, _onTick: (tick: LiveTick) => void): Result<LiveSubscription> {
+    void asset;
+    void _onTick; // no live stream is offered
     return err<LiveSubscription>('not_configured', this.reason);
   }
 }

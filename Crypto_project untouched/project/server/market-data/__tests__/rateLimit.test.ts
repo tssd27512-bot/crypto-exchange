@@ -4,10 +4,10 @@
  * hammering the provider when its budget is spent.
  */
 import { describe, expect, it } from 'vitest';
-import { ConcurrencyLimiter, RateLimiter, TokenBucket } from '../rateLimit';
-import { createMarketDataProvider } from '../index';
-import { COINGECKO_ASSET_IDS } from '../assets';
-import { RecordingSleeper, StubClock, StubTransport, jsonResponse } from '../testing/stubs';
+import { ConcurrencyLimiter, RateLimiter, TokenBucket } from '../rateLimit.ts';
+import { createMarketDataProvider } from '../index.ts';
+import { COINGECKO_ASSET_IDS } from '../assets.ts';
+import { RecordingSleeper, StubClock, StubTransport, jsonResponse } from '../testing/stubs.ts';
 
 describe('TokenBucket', () => {
   it('allows a burst up to capacity, then refuses', () => {

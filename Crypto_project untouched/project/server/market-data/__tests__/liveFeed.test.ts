@@ -7,10 +7,10 @@
  * of the four assets, so `subscribeLive` reports `unsupported_live`.
  */
 import { describe, expect, it } from 'vitest';
-import { LIVE_CAPABILITIES, WebSocketLiveFeed, liveCapabilityFor } from '../liveFeed';
-import type { SocketLike } from '../liveFeed';
-import { StubScheduler } from '../testing/stubs';
-import { SUPPORTED_ASSETS } from '../types';
+import { LIVE_CAPABILITIES, WebSocketLiveFeed, liveCapabilityFor } from '../liveFeed.ts';
+import type { SocketLike } from '../liveFeed.ts';
+import { StubScheduler } from '../testing/stubs.ts';
+import { SUPPORTED_ASSETS } from '../types.ts';
 
 class FakeSocket implements SocketLike {
   onopen: ((event: unknown) => void) | null = null;
